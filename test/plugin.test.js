@@ -150,12 +150,13 @@ test("server plugin starts the shared web service, proxies sessions, and registe
     await fake.hooks[0].callback(event)
     assert.equal(event.prompt.files.length, 1)
     const file = event.prompt.files[0]
-    assert.match(file.uri, /^file:\/\//)
-    assert.equal(decodeURIComponent(new URL(file.uri).pathname), path.join(dataDir, "sessions", "ses_a", "uploads", `${upload.id}.png`))
-    await fs.access(new URL(file.uri))
-    assert.equal(file.name, `${upload.id}.png`)
+    assert.match(file.name, /^whiteboard-\d{8}-\d{6}-[0-9a-f]{4}\.png$/)
+    assert.ok(file.uri.startsWith("data:image/png;base64,"))
+    assert.deepEqual(Buffer.from(file.uri.split(",")[1], "base64"), Buffer.from(PNG_1X1_BASE64, "base64"))
     assert.equal(file.description, "这步有问题")
-    assert.equal(event.prompt.text, "请检查这道题\n\n[白板备注]\n- 这步有问题")
+    assert.deepEqual(file.mention, { start: 0, end: file.name.length + 1, text: `@${file.name}` })
+    assert.equal(event.prompt.text, `@${file.name} 请检查这道题\n\n[白板备注]\n- 这步有问题`)
+    assert.equal(event.prompt.text.slice(file.mention.start, file.mention.end), file.mention.text)
 
     await flush()
     assert.deepEqual((await fake.rpcs[0].handlers.pending({ sessionID: "ses_a" })).uploads, [])

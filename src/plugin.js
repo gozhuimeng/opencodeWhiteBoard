@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs"
-import { access } from "node:fs/promises"
+import { access, readFile } from "node:fs/promises"
 import path from "node:path"
-import { fileURLToPath, pathToFileURL } from "node:url"
+import { fileURLToPath } from "node:url"
 import { Plugin } from "@opencode/plugin"
 import { WhiteboardRpc } from "./rpc.js"
 import { buildUrls, defaultDataDir, loadOrCreateToken } from "./server/config.js"
@@ -47,6 +47,14 @@ function mapSession(session, fallbackDirectory) {
     updatedAt: session.time?.updated ?? session.time?.created ?? null,
     directory: session.directory ?? fallbackDirectory ?? null,
   }
+}
+
+function whiteboardFilename(upload) {
+  const date = new Date(Number.isFinite(upload.createdAt) ? upload.createdAt : Date.now())
+  const pad = (value) => String(value).padStart(2, "0")
+  const stamp = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`
+  const suffix = String(upload.id ?? "").replace(/[^A-Za-z0-9]/g, "").slice(-4).padStart(4, "0")
+  return `whiteboard-${stamp}-${suffix}.png`
 }
 
 /**
@@ -237,7 +245,7 @@ export function createWhiteboardPluginSetup({
     if (!store || !event?.sessionID || !event.prompt) return
     const uploads = await store.consumePending(event.sessionID)
     if (uploads.length === 0) return
-    const files = []
+    const attached = []
     const notes = []
     for (const upload of uploads) {
       const imagePath = store.imagePath(event.sessionID, upload.id)
@@ -246,26 +254,53 @@ export function createWhiteboardPluginSetup({
       } catch {
         continue
       }
+      let data
+      try {
+        data = (await readFile(imagePath)).toString("base64")
+      } catch {
+        continue
+      }
       const annotations = Array.isArray(upload.annotations)
         ? upload.annotations.filter((annotation) => typeof annotation === "string" && annotation.trim())
         : []
-      files.push({
-        uri: pathToFileURL(imagePath).href,
-        name: upload.filename || `whiteboard-${upload.id}.png`,
+      attached.push({
+        data,
+        name: whiteboardFilename(upload),
         description: annotations.length > 0 ? annotations.join("；") : "tablet whiteboard selection",
       })
       notes.push(...annotations)
     }
-    if (files.length === 0) {
+    if (attached.length === 0) {
       void emitChanged(event.sessionID)
       return
     }
-    event.prompt.files = [...(event.prompt.files ?? []), ...files]
+
+    // Match a normal Desktop/TUI pasted attachment: inline image data, a human-readable
+    // name and an `@filename` mention in the prompt text so the sent message keeps the
+    // thumbnail/mention visible in history.
+    const originalText = typeof event.prompt.text === "string" ? event.prompt.text : ""
+    const mentions = []
+    let offset = 0
+    for (const item of attached) {
+      const mentionText = `@${item.name}`
+      mentions.push({ start: offset, end: offset + mentionText.length, text: mentionText })
+      offset += mentionText.length + (mentions.length < attached.length ? 1 : 0)
+    }
+    const mentionLine = attached.map((item) => `@${item.name}`).join(" ")
+    let text = originalText ? `${mentionLine}${originalText.startsWith("\n") ? "\n" : " "}${originalText}` : mentionLine
     if (notes.length > 0) {
       const block = `[白板备注]\n${notes.map((note) => `- ${note}`).join("\n")}`
-      const text = typeof event.prompt.text === "string" ? event.prompt.text : ""
-      event.prompt.text = text.trim() ? `${text}\n\n${block}` : block
+      text = text.trim() ? `${text}\n\n${block}` : block
     }
+
+    const files = attached.map((item, index) => ({
+      uri: `data:image/png;base64,${item.data}`,
+      name: item.name,
+      description: item.description,
+      mention: mentions[index],
+    }))
+    event.prompt.text = text
+    event.prompt.files = [...(event.prompt.files ?? []), ...files]
     void emitChanged(event.sessionID)
   }
 
