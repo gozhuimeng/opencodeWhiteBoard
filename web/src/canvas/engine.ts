@@ -1,3 +1,4 @@
+import { withUiActivity } from "./activity"
 import type { ExportFormat, Point, Rect, Stroke, Tool, Viewport } from "./types"
 
 export interface EngineOptions {
@@ -319,16 +320,19 @@ export class WhiteboardEngine {
     context.restore()
     const encodeStart = performance.now()
     const mime = format === "png" ? "image/png" : "image/jpeg"
-    const blob = await new Promise<Blob>((resolve, reject) => {
-      offscreen.toBlob(
-        (result) => {
-          if (result) resolve(result)
-          else reject(new Error(`导出 ${format.toUpperCase()} 失败`))
-        },
-        mime,
-        format === "png" ? undefined : 0.92,
-      )
-    })
+    const blob = await withUiActivity(
+      () =>
+        new Promise<Blob>((resolve, reject) => {
+          offscreen.toBlob(
+            (result) => {
+              if (result) resolve(result)
+              else reject(new Error(`导出 ${format.toUpperCase()} 失败`))
+            },
+            mime,
+            format === "png" ? undefined : 0.92,
+          )
+        }),
+    )
     const encodeEnd = performance.now()
     return { blob, width, height, selection: { ...selection }, drawMs: encodeStart - drawStart, encodeMs: encodeEnd - encodeStart }
   }

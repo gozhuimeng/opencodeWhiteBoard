@@ -206,6 +206,28 @@ export function analyzeBenchmark(record, previous = null) {
       `典型内容重绘中位 ${formatMs(renderTypical)}/帧${renderTypical > 16 ? "，超过 16ms 可能掉帧；建议减少可见笔迹或采样点。" : "，书写交互应保持流畅。"}`,
     )
   }
+
+  const outliers = []
+  for (const test of record.tests) {
+    for (let index = 0; index < test.rounds.length; index += 1) {
+      const ms = test.rounds[index].ms
+      if (test.medianMs > 0 && ms > Math.max(500, test.medianMs * 3)) {
+        outliers.push({ test, round: index + 1, ms, medianMs: test.medianMs })
+      }
+    }
+  }
+  if (outliers.length > 0) {
+    outliers.sort((a, b) => b.ms - a.ms)
+    const shown = outliers
+      .slice(0, 3)
+      .map((item) => `${item.test.name} 第 ${item.round} 轮 ${formatMs(item.ms)}（该项中位 ${formatMs(item.medianMs)}）`)
+      .join("；")
+    add(
+      "warning",
+      "存在偶发长尾卡顿",
+      `${shown}${outliers.length > 3 ? ` 等共 ${outliers.length} 轮` : ""}。这类单轮异常通常来自浏览器后台调度/GC 或设备降频，结果统计以中位数为准；若反复出现可能是浏览器异步编码被节流。`,
+    )
+  }
   if (renderDense !== null) {
     const level = renderDense > 33 ? "warning" : "info"
     add(

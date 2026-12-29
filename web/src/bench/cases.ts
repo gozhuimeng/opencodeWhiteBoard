@@ -1,3 +1,4 @@
+import { withUiActivity } from "../canvas/activity"
 import { drawStroke } from "../canvas/engine"
 import type { Stroke } from "../canvas/types"
 import { pingBenchmark } from "../api"
@@ -73,12 +74,15 @@ function paintAll(ctx: CanvasRenderingContext2D, strokes: Stroke[], width: numbe
 }
 
 function blobFromCanvas(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => {
-      if (blob) resolve(blob)
-      else reject(new Error(`导出 ${type} 失败`))
-    }, type, quality)
-  })
+  return withUiActivity(
+    () =>
+      new Promise((resolve, reject) => {
+        canvas.toBlob((blob) => {
+          if (blob) resolve(blob)
+          else reject(new Error(`导出 ${type} 失败`))
+        }, type, quality)
+      }),
+  )
 }
 
 async function runRenderTest(strokes: Stroke[], width: number, height: number, frames: number): Promise<BenchmarkCaseResult> {

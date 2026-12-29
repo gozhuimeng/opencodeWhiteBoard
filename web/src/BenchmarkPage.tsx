@@ -159,6 +159,15 @@ export default function BenchmarkPage() {
     setElapsedMs(null)
     const allResults: Record<string, RoundResult[]> = {}
     const startedAt = performance.now()
+    let wakeLock: { release: () => Promise<void> } | null = null
+    try {
+      const nav = navigator as Navigator & {
+        wakeLock?: { request: (type: "screen") => Promise<{ release: () => Promise<void> }> }
+      }
+      wakeLock = (await nav.wakeLock?.request("screen")) ?? null
+    } catch {
+      wakeLock = null
+    }
     try {
       for (let caseIndex = 0; caseIndex < cases.length; caseIndex += 1) {
         const testCase = cases[caseIndex]
@@ -201,6 +210,14 @@ export default function BenchmarkPage() {
       return
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (wakeLock) {
+        try {
+          await wakeLock.release()
+        } catch {
+          // Wake lock may already be released when the page becomes hidden.
+        }
+      }
     }
     setRunning(false)
     setProgress(null)

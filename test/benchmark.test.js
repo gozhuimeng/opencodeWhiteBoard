@@ -172,6 +172,25 @@ test("analyzes 2x/3x/4x upscaled export cases", async () => {
   assert.match(jpegFinding.detail, /3\.9 倍/)
 })
 
+test("flags long-tail outlier rounds separately from the median", async () => {
+  const response = await api("/api/benchmarks", {
+    method: "POST",
+    body: JSON.stringify({
+      version: 1,
+      device: { soc: "Outlier SoC", label: "平板", platform: "Android", browser: "Chrome", cores: 8, memory: 4 },
+      tests: [
+        { id: "export_png_dense", name: "PNG 密集", category: "export", rounds: [round(100), round(110), round(8000), round(105), round(95)] },
+      ],
+    }),
+  })
+  assert.equal(response.status, 201)
+  const { analysis } = await response.json()
+  const finding = analysis.findings.find((item) => item.title === "存在偶发长尾卡顿")
+  assert.ok(finding)
+  assert.match(finding.detail, /第 3 轮 8\.00s/)
+  assert.match(finding.detail, /以中位数为准/)
+})
+
 test("compares against the previous run with the same SoC", async () => {
   const second = benchmarkPayload({
     device: { soc: "test soc", label: "平板", platform: "Android", browser: "Chrome", cores: 8, memory: 4 },
