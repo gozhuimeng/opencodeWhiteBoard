@@ -191,6 +191,68 @@ test("flags long-tail outlier rounds separately from the median", async () => {
   assert.match(finding.detail, /以中位数为准/)
 })
 
+test("saves, loads and deletes custom benchmark content with validation", async () => {
+  const initial = await api("/api/benchmark-content")
+  assert.equal(initial.status, 200)
+  assert.equal((await initial.json()).content, null)
+
+  const invalid = await api("/api/benchmark-content", {
+    method: "PUT",
+    body: JSON.stringify({ width: 1120, height: 770, strokes: [] }),
+  })
+  assert.equal(invalid.status, 400)
+  const badPoint = await api("/api/benchmark-content", {
+    method: "PUT",
+    body: JSON.stringify({ width: 1120, height: 770, strokes: [{ size: 4, points: [{ x: "a", y: 2 }] }] }),
+  })
+  assert.equal(badPoint.status, 400)
+  const badSize = await api("/api/benchmark-content", {
+    method: "PUT",
+    body: JSON.stringify({ width: 50, height: 770, strokes: [{ size: 4, points: [{ x: 1, y: 2 }] }] }),
+  })
+  assert.equal(badSize.status, 400)
+
+  const payload = {
+    width: 1120,
+    height: 770,
+    extra: "must be dropped",
+    strokes: [
+      {
+        id: "s1",
+        color: "#FF0000",
+        size: 5.25,
+        extraStroke: "dropped",
+        points: [
+          { x: 10.1234, y: 20.5678, p: 0.6, extraPoint: true },
+          { x: 30, y: 40 },
+        ],
+      },
+    ],
+  }
+  const saved = await api("/api/benchmark-content", { method: "PUT", body: JSON.stringify(payload) })
+  assert.equal(saved.status, 200)
+  const { content } = await saved.json()
+  assert.equal(content.width, 1120)
+  assert.equal(content.height, 770)
+  assert.equal(content.strokeCount, 1)
+  assert.equal(content.pointCount, 2)
+  assert.equal(content.strokes[0].color, "#ff0000")
+  assert.equal(content.strokes[0].size, 5.25)
+  assert.deepEqual(content.strokes[0].points[0], { x: 10.12, y: 20.57, p: 0.6 })
+  assert.equal(content.strokes[0].points[1].p, 0.5)
+  const raw = await fs.readFile(path.join(dataDir, "benchmark-content.json"), "utf8")
+  assert.ok(!raw.includes("must be dropped"))
+  assert.ok(!raw.includes("extraStroke"))
+  assert.ok(!raw.includes("extraPoint"))
+
+  const loaded = await api("/api/benchmark-content")
+  assert.equal((await loaded.json()).content.id, content.id)
+
+  const cleared = await api("/api/benchmark-content", { method: "DELETE" })
+  assert.equal(cleared.status, 200)
+  assert.equal((await (await api("/api/benchmark-content")).json()).content, null)
+})
+
 test("compares against the previous run with the same SoC", async () => {
   const second = benchmarkPayload({
     device: { soc: "test soc", label: "平板", platform: "Android", browser: "Chrome", cores: 8, memory: 4 },

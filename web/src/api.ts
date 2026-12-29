@@ -1,3 +1,5 @@
+import type { Stroke } from "./canvas/types"
+
 export interface SessionInfo {
   id: string
   title: string
@@ -236,4 +238,36 @@ export async function submitBenchmark(payload: unknown): Promise<{ run: Benchmar
 export async function listBenchmarks(limit = 10): Promise<BenchmarkSummary[]> {
   const result = await request<{ runs: BenchmarkSummary[] }>(`/api/benchmarks?limit=${limit}`)
   return result.runs
+}
+
+export interface BenchmarkContent {
+  id: string
+  createdAt: number
+  width: number
+  height: number
+  strokes: Stroke[]
+  strokeCount: number
+  pointCount: number
+}
+
+export async function getBenchmarkContent(): Promise<BenchmarkContent | null> {
+  const result = await request<{ content: BenchmarkContent | null }>("/api/benchmark-content")
+  return result.content
+}
+
+export async function saveBenchmarkContent(payload: {
+  width: number
+  height: number
+  strokes: Stroke[]
+}): Promise<BenchmarkContent> {
+  const result = await request<{ content: BenchmarkContent }>("/api/benchmark-content", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  })
+  return result.content
+}
+
+export async function deleteBenchmarkContent(): Promise<void> {
+  await request<{ ok: boolean }>("/api/benchmark-content", { method: "DELETE" })
 }

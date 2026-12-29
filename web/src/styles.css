@@ -1062,3 +1062,130 @@ button {
     gap: 2px;
   }
 }
+
+/* Benchmark device presets and custom content canvas */
+.bench-device-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.bench-device-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #ffffff;
+  color: #334155;
+  cursor: pointer;
+  text-align: left;
+}
+
+.bench-device-option strong {
+  font-size: 15px;
+}
+
+.bench-device-option span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.bench-device-option.active {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  box-shadow: 0 0 0 1px #bfdbfe inset;
+}
+
+.bench-device-option:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.bench-form-single {
+  grid-template-columns: minmax(0, 180px);
+}
+
+.bench-draw-help {
+  margin: 0 0 10px;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.bench-draw-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.bench-save {
+  min-height: 38px;
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
+.bench-draw-stage {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+.bench-draw-stage.disabled {
+  opacity: 0.7;
+}
+
+.bench-draw-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1120 / 770;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  cursor: crosshair;
+}
+
+.bench-draw-status {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.bench-draw-message.info {
+  color: #1d4ed8;
+  font-weight: 500;
+}
+
+.bench-draw-message.success {
+  color: #15803d;
+  font-weight: 500;
+}
+
+.bench-draw-message.error {
+  color: #b91c1c;
+  font-weight: 500;
+}
+
+@media (max-width: 719px) {
+  .bench-device-options {
+    grid-template-columns: 1fr;
+  }
+  .bench-form-single {
+    grid-template-columns: 1fr;
+  }
+  .bench-draw-toolbar .divider {
+    display: none;
+  }
+}

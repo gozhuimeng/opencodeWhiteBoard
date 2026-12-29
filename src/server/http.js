@@ -4,6 +4,7 @@ import http from "node:http"
 import path from "node:path"
 import { createSessionProvider, resolveOpenCodeConfig } from "./sessions.js"
 import { BenchmarkStore, summarizeBenchmark } from "./benchmarks.js"
+import { deleteBenchmarkContent, loadBenchmarkContent, saveBenchmarkContent } from "./benchmark-content.js"
 import { HttpError, WhiteboardStore, assertSessionId } from "./store.js"
 
 const MAX_BODY_BYTES = 32 * 1024 * 1024
@@ -190,6 +191,23 @@ export function createWhiteboardApp({
           const result = await actualSessionProvider.list()
           sendJson(res, 200, result)
           return
+        }
+
+        if (pathname === "/api/benchmark-content") {
+          if (req.method === "GET") {
+            sendJson(res, 200, { content: await loadBenchmarkContent(dataDir) })
+            return
+          }
+          if (req.method === "PUT" || req.method === "POST") {
+            const body = await readJsonBody(req)
+            const content = await saveBenchmarkContent(dataDir, body)
+            sendJson(res, 200, { content })
+            return
+          }
+          if (req.method === "DELETE") {
+            sendJson(res, 200, await deleteBenchmarkContent(dataDir))
+            return
+          }
         }
 
         if (pathname === "/api/benchmarks/ping" && req.method === "POST") {

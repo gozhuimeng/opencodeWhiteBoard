@@ -134,12 +134,15 @@ async function runExportTest(
 async function runScaledExportTest(
   scale: number,
   mime: "image/jpeg" | "image/png",
+  content: BenchmarkContentLike | null,
 ): Promise<BenchmarkCaseResult> {
   // A 450×270 base canvas keeps 2×/3×/4× outputs (900×540 / 1350×810 / 1800×1080)
   // below the app's 1800px long-side cap so each multiplier tests a distinct size.
   const baseWidth = 450
   const baseHeight = 270
-  const strokes = makeStrokes(baseWidth, baseHeight, 14, 100, 20261232)
+  const strokes = content
+    ? fitStrokes(content.strokes, content.width, content.height, baseWidth, baseHeight)
+    : makeStrokes(baseWidth, baseHeight, 14, 100, 20261232)
   const width = baseWidth * scale
   const height = baseHeight * scale
   const { canvas, ctx } = createCanvas(width, height)
@@ -162,102 +165,170 @@ async function runScaledExportTest(
   }
 }
 
-export function createBenchmarkCases(): BenchmarkCase[] {
-  const typicalLarge = () => makeStrokes(1120, 770, 30, 160, 20261229)
-  const denseLarge = () => makeStrokes(1120, 770, 70, 260, 20261230)
-  const typicalSmall = () => makeStrokes(675, 403, 16, 120, 20261231)
+export interface BenchmarkContentLike {
+  width: number
+  height: number
+  strokes: Stroke[]
+}
+
+function fitStrokes(strokes: Stroke[], srcW: number, srcH: number, dstW: number, dstH: number): Stroke[] {
+  if (srcW === dstW && srcH === dstH) return strokes
+  const scale = Math.min(dstW / srcW, dstH / srcH)
+  const offsetX = (dstW - srcW * scale) / 2
+  const offsetY = (dstH - srcH * scale) / 2
+  return strokes.map((stroke) => ({
+    ...stroke,
+    size: Math.max(0.5, stroke.size * scale),
+    points: stroke.points.map((point) => ({
+      x: point.x * scale + offsetX,
+      y: point.y * scale + offsetY,
+      p: point.p,
+    })),
+  }))
+}
+
+function repeatStrokes(strokes: Stroke[], layers = 3): Stroke[] {
+  const copies: Stroke[] = []
+  for (let layer = 0; layer < layers; layer += 1) {
+    const dx = layer === 0 ? 0 : layer === 1 ? 5 : -5
+    const dy = layer === 0 ? 0 : layer === 1 ? 4 : -4
+    for (const stroke of strokes) {
+      copies.push({
+        ...stroke,
+        id: `${stroke.id}-l${layer}`,
+        points: stroke.points.map((point) => ({ x: point.x + dx, y: point.y + dy, p: point.p })),
+      })
+    }
+  }
+  return copies
+}
+
+function countPoints(strokes: Stroke[]): number {
+  return strokes.reduce((sum, stroke) => sum + stroke.points.length, 0)
+}
+
+export function createBenchmarkCases(content: BenchmarkContentLike | null = null): BenchmarkCase[] {
+  const custom = content && Array.isArray(content.strokes) && content.strokes.length > 0 ? content : null
+  const customPoints = custom ? countPoints(custom.strokes) : 0
+  const customLabel = custom ? `自定义画面（${custom.strokes.length} 条笔迹 / ${customPoints} 点）` : ""
+  const typicalLarge = () =>
+    custom ? fitStrokes(custom.strokes, custom.width, custom.height, 1120, 770) : makeStrokes(1120, 770, 30, 160, 20261229)
+  const denseLarge = () =>
+    custom ? repeatStrokes(fitStrokes(custom.strokes, custom.width, custom.height, 1120, 770), 3) : makeStrokes(1120, 770, 70, 260, 20261230)
+  const typicalSmall = () =>
+    custom ? fitStrokes(custom.strokes, custom.width, custom.height, 675, 403) : makeStrokes(675, 403, 16, 120, 20261231)
 
   return [
     {
       id: "render_typical",
       name: "笔迹重绘 · 典型内容",
       category: "render",
-      description: "1120×770 画布，30 条笔迹共 4800 个采样点，连续重绘 4 帧取平均",
+      description: custom
+        ? `${customLabel} 适配 1120×770，连续重绘 4 帧取平均`
+        : "1120×770 画布，30 条笔迹共 4800 个采样点，连续重绘 4 帧取平均",
       run: () => runRenderTest(typicalLarge(), 1120, 770, 4),
     },
     {
       id: "render_dense",
       name: "笔迹重绘 · 密集内容",
       category: "render",
-      description: "1120×770 画布，70 条笔迹共 18200 个采样点，连续重绘 2 帧取平均",
+      description: custom
+        ? `${customLabel} 复制 3 层（共 ${customPoints * 3} 点）适配 1120×770，连续重绘 2 帧取平均`
+        : "1120×770 画布，70 条笔迹共 18200 个采样点，连续重绘 2 帧取平均",
       run: () => runRenderTest(denseLarge(), 1120, 770, 2),
     },
     {
       id: "export_jpeg_small",
       name: "导出 JPEG · 小选区 675×403",
       category: "export",
-      description: "典型内容，1× 导出 JPEG（质量 0.92）",
+      description: custom ? `${customLabel} 适配 675×403，1× 导出 JPEG（质量 0.92）` : "典型内容，1× 导出 JPEG（质量 0.92）",
       run: () => runExportTest(typicalSmall(), 675, 403, "image/jpeg"),
     },
     {
       id: "export_jpeg_large",
       name: "导出 JPEG · 大选区 1120×770",
       category: "export",
-      description: "典型内容，1× 导出 JPEG（质量 0.92）",
+      description: custom ? `${customLabel} 适配 1120×770，1× 导出 JPEG（质量 0.92）` : "典型内容，1× 导出 JPEG（质量 0.92）",
       run: () => runExportTest(typicalLarge(), 1120, 770, "image/jpeg"),
     },
     {
       id: "export_png_large",
       name: "导出 PNG · 大选区 1120×770",
       category: "export",
-      description: "与 JPEG 大选区相同内容，1× 导出 PNG",
+      description: custom ? `${customLabel} 适配 1120×770，1× 导出 PNG` : "与 JPEG 大选区相同内容，1× 导出 PNG",
       run: () => runExportTest(typicalLarge(), 1120, 770, "image/png"),
     },
     {
       id: "export_jpeg_dense",
       name: "导出 JPEG · 密集笔迹 1120×770",
       category: "export",
-      description: "70 条笔迹共 18200 点，1× 导出 JPEG（质量 0.92）",
+      description: custom
+        ? `${customLabel} 复制 3 层（共 ${customPoints * 3} 点），1× 导出 JPEG（质量 0.92）`
+        : "70 条笔迹共 18200 点，1× 导出 JPEG（质量 0.92）",
       run: () => runExportTest(denseLarge(), 1120, 770, "image/jpeg"),
     },
     {
       id: "export_png_dense",
       name: "导出 PNG · 密集笔迹 1120×770",
       category: "export",
-      description: "与 JPEG 密集笔迹相同内容，1× 导出 PNG",
+      description: custom
+        ? `${customLabel} 复制 3 层（共 ${customPoints * 3} 点），1× 导出 PNG`
+        : "与 JPEG 密集笔迹相同内容，1× 导出 PNG",
       run: () => runExportTest(denseLarge(), 1120, 770, "image/png"),
     },
     {
       id: "export_jpeg_2x",
       name: "导出 JPEG · 2× 上采样 900×540",
       category: "export",
-      description: "450×270 基准内容（14 条笔迹 1400 点）按 2× 渲染后导出 JPEG",
-      run: () => runScaledExportTest(2, "image/jpeg"),
+      description: custom
+        ? `${customLabel} 适配 450×270 基准后按 2× 渲染导出 JPEG`
+        : "450×270 基准内容（14 条笔迹 1400 点）按 2× 渲染后导出 JPEG",
+      run: () => runScaledExportTest(2, "image/jpeg", custom),
     },
     {
       id: "export_jpeg_3x",
       name: "导出 JPEG · 3× 上采样 1350×810",
       category: "export",
-      description: "450×270 基准内容按 3× 渲染后导出 JPEG",
-      run: () => runScaledExportTest(3, "image/jpeg"),
+      description: custom
+        ? `${customLabel} 适配 450×270 基准后按 3× 渲染导出 JPEG`
+        : "450×270 基准内容按 3× 渲染后导出 JPEG",
+      run: () => runScaledExportTest(3, "image/jpeg", custom),
     },
     {
       id: "export_jpeg_4x",
       name: "导出 JPEG · 4× 上采样 1800×1080",
       category: "export",
-      description: "450×270 基准内容按 4× 渲染后导出 JPEG（1800×1080，未超过 1800 长边上限）",
-      run: () => runScaledExportTest(4, "image/jpeg"),
+      description: custom
+        ? `${customLabel} 适配 450×270 基准后按 4× 渲染导出 JPEG（1800×1080）`
+        : "450×270 基准内容按 4× 渲染后导出 JPEG（1800×1080，未超过 1800 长边上限）",
+      run: () => runScaledExportTest(4, "image/jpeg", custom),
     },
     {
       id: "export_png_2x",
       name: "导出 PNG · 2× 上采样 900×540",
       category: "export",
-      description: "450×270 基准内容按 2× 渲染后导出 PNG",
-      run: () => runScaledExportTest(2, "image/png"),
+      description: custom
+        ? `${customLabel} 适配 450×270 基准后按 2× 渲染导出 PNG`
+        : "450×270 基准内容按 2× 渲染后导出 PNG",
+      run: () => runScaledExportTest(2, "image/png", custom),
     },
     {
       id: "export_png_3x",
       name: "导出 PNG · 3× 上采样 1350×810",
       category: "export",
-      description: "450×270 基准内容按 3× 渲染后导出 PNG",
-      run: () => runScaledExportTest(3, "image/png"),
+      description: custom
+        ? `${customLabel} 适配 450×270 基准后按 3× 渲染导出 PNG`
+        : "450×270 基准内容按 3× 渲染后导出 PNG",
+      run: () => runScaledExportTest(3, "image/png", custom),
     },
     {
       id: "export_png_4x",
       name: "导出 PNG · 4× 上采样 1800×1080",
       category: "export",
-      description: "450×270 基准内容按 4× 渲染后导出 PNG（1800×1080，未超过 1800 长边上限）",
-      run: () => runScaledExportTest(4, "image/png"),
+      description: custom
+        ? `${customLabel} 适配 450×270 基准后按 4× 渲染导出 PNG（1800×1080）`
+        : "450×270 基准内容按 4× 渲染后导出 PNG（1800×1080，未超过 1800 长边上限）",
+      run: () => runScaledExportTest(4, "image/png", custom),
     },
     {
       id: "upload_64kb",

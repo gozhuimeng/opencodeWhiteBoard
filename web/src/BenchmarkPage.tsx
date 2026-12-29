@@ -1,8 +1,51 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import * as api from "./api"
-import type { BenchmarkAnalysis, BenchmarkFinding, BenchmarkRun, BenchmarkSummary } from "./api"
+import type { BenchmarkAnalysis, BenchmarkContent, BenchmarkFinding, BenchmarkRun, BenchmarkSummary } from "./api"
 import { createBenchmarkCases } from "./bench/cases"
 import type { BenchmarkCase } from "./bench/cases"
+import BenchmarkContentCanvas from "./bench/BenchmarkContentCanvas"
+
+const DEVICE_KEY = "wb.benchDevice"
+
+const DEVICE_PRESETS = [
+  {
+    id: "tablet",
+    name: "平板",
+    device: {
+      soc: "骁龙8+ gen1",
+      label: "平板",
+      platform: "Windows",
+      browser: "Chrome",
+      cores: 8,
+      memory: null as number | null,
+    },
+  },
+  {
+    id: "desktop",
+    name: "主机",
+    device: {
+      soc: "Intel(R) Core(TM) Ultra 7 265K",
+      label: "Windows主机",
+      platform: "Windows",
+      browser: "Chrome",
+      cores: 20,
+      memory: null as number | null,
+    },
+  },
+] as const
+
+type DevicePresetId = (typeof DEVICE_PRESETS)[number]["id"]
+
+function defaultDevicePreset(): DevicePresetId {
+  try {
+    const saved = window.localStorage.getItem(DEVICE_KEY)
+    if (saved === "tablet" || saved === "desktop") return saved
+  } catch {
+    // Ignore storage failures.
+  }
+  const cores = typeof navigator !== "undefined" ? navigator.hardwareConcurrency : 0
+  return cores >= 16 ? "desktop" : "tablet"
+}
 
 interface RoundResult {
   ms: number
@@ -29,28 +72,6 @@ interface BenchmarkPayload {
   startedAt: number
   durationMs: number
   tests: PendingTest[]
-}
-
-function detectDevice(): { platform: string; browser: string; cores: number | null; memory: number | null } {
-  const ua = typeof navigator !== "undefined" ? navigator.userAgent || "" : ""
-  let platform = "Other"
-  if (/iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) platform = "iOS/iPadOS"
-  else if (/Android/.test(ua)) platform = "Android"
-  else if (/Windows/.test(ua)) platform = "Windows"
-  else if (/Mac OS X/.test(ua)) platform = "macOS"
-  else if (/Linux/.test(ua)) platform = "Linux"
-  let browser = "Other"
-  if (/Edg\//.test(ua)) browser = "Edge"
-  else if (/Firefox\//.test(ua)) browser = "Firefox"
-  else if (/Chrome\//.test(ua)) browser = "Chrome"
-  else if (/Safari\//.test(ua)) browser = "Safari"
-  const cores =
-    typeof navigator.hardwareConcurrency === "number" && navigator.hardwareConcurrency > 0
-      ? navigator.hardwareConcurrency
-      : null
-  const nav = navigator as Navigator & { deviceMemory?: number }
-  const memory = typeof nav.deviceMemory === "number" && nav.deviceMemory > 0 ? nav.deviceMemory : null
-  return { platform, browser, cores, memory }
 }
 
 function formatMs(value: number | null | undefined): string {
@@ -92,11 +113,13 @@ const CATEGORY_LABEL: Record<string, string> = {
 }
 
 export default function BenchmarkPage() {
-  const detected = useMemo(() => detectDevice(), [])
-  const cases = useMemo<BenchmarkCase[]>(() => createBenchmarkCases(), [])
-  const [soc, setSoc] = useState("")
-  const [label, setLabel] = useState("")
+  const [deviceId, setDeviceId] = useState<DevicePresetId>(() => defaultDevicePreset())
   const [rounds, setRounds] = useState(3)
+  const [content, setContent] = useState<BenchmarkContent | null>(null)
+  const [contentLoading, setContentLoading] = useState(true)
+  const [contentError, setContentError] = useState<string | null>(null)
+  const cases = useMemo<BenchmarkCase[]>(() => createBenchmarkCases(content), [content])
+  const selectedDevice = DEVICE_PRESETS.find((preset) => preset.id === deviceId) ?? DEVICE_PRESETS[0]
 
   const [running, setRunning] = useState(false)
   const [progress, setProgress] = useState<{ caseIndex: number; round: number } | null>(null)
@@ -125,6 +148,40 @@ export default function BenchmarkPage() {
   useEffect(() => {
     void loadHistory()
   }, [loadHistory])
+
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        const loaded = await api.getBenchmarkContent()
+        if (!cancelled) {
+          setContent(loaded)
+          setContentError(null)
+        }
+      } catch (error) {
+        if (!cancelled) setContentError(error instanceof Error ? error.message : String(error))
+      } finally {
+        if (!cancelled) setContentLoading(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const handleContentChange = useCallback((next: BenchmarkContent | null) => {
+    setContent(next)
+    setContentError(null)
+  }, [])
+
+  const handleDeviceChange = (next: DevicePresetId) => {
+    setDeviceId(next)
+    try {
+      window.localStorage.setItem(DEVICE_KEY, next)
+    } catch {
+      // Ignore storage failures.
+    }
+  }
 
   const totalRounds = cases.length * rounds
   const completedRounds = Object.values(results).reduce((sum, list) => sum + list.length, 0)
@@ -186,14 +243,7 @@ export default function BenchmarkPage() {
       setElapsedMs(durationMs)
       const payload: BenchmarkPayload = {
         version: 1,
-        device: {
-          soc: soc.trim() || null,
-          label: label.trim() || null,
-          platform: detected.platform,
-          browser: detected.browser,
-          cores: detected.cores,
-          memory: detected.memory,
-        },
+        device: { ...selectedDevice.device },
         startedAt: Math.round(Date.now() - durationMs),
         durationMs: Math.round(durationMs),
         tests: cases.map((testCase) => ({
@@ -241,34 +291,28 @@ export default function BenchmarkPage() {
         </header>
 
         <section className="bench-card">
-          <h2>设备信息（仅用于性能分析）</h2>
-          <div className="bench-detected">
-            <span>平台：{detected.platform}</span>
-            <span>浏览器：{detected.browser}</span>
-            <span>CPU 线程：{detected.cores ?? "未提供"}</span>
-            <span>设备内存：{detected.memory ? `${detected.memory} GB` : "未提供"}</span>
+          <h2>测试设备</h2>
+          <div className="bench-device-options" role="group" aria-label="测试设备">
+            {DEVICE_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className={`bench-device-option ${deviceId === preset.id ? "active" : ""}`}
+                disabled={running}
+                onClick={() => handleDeviceChange(preset.id)}
+              >
+                <strong>{preset.name}</strong>
+                <span>{preset.device.soc}</span>
+              </button>
+            ))}
           </div>
-          <div className="bench-form">
-            <label>
-              <span>SoC 型号（选填）</span>
-              <input
-                value={soc}
-                onChange={(event) => setSoc(event.target.value)}
-                placeholder="浏览器通常无法读取，可手动填写，如 骁龙 7+ Gen 2 / 天玑 8200"
-                maxLength={80}
-                disabled={running}
-              />
-            </label>
-            <label>
-              <span>设备备注（选填）</span>
-              <input
-                value={label}
-                onChange={(event) => setLabel(event.target.value)}
-                placeholder="例如：平板 / 手机"
-                maxLength={80}
-                disabled={running}
-              />
-            </label>
+          <div className="bench-detected">
+            <span>SoC：{selectedDevice.device.soc}</span>
+            <span>平台：{selectedDevice.device.platform}</span>
+            <span>浏览器：{selectedDevice.device.browser}</span>
+            <span>CPU 线程：{selectedDevice.device.cores ?? "未提供"}</span>
+          </div>
+          <div className="bench-form bench-form-single">
             <label className="bench-rounds">
               <span>每项轮数</span>
               <select value={rounds} onChange={(event) => setRounds(Number(event.target.value))} disabled={running}>
@@ -279,15 +323,33 @@ export default function BenchmarkPage() {
             </label>
           </div>
           <p className="bench-privacy">
-            仅上传：你填写的 SoC/备注（可选）、平台与浏览器大类、CPU 线程数、设备内存（浏览器提供时）、测试耗时与输出体积。
+            仅上传：所选测试设备对应的预置信息（平板：骁龙8+ gen1 / 8 线程；主机：Ultra 7 265K / 20 线程；平台 Windows、Chrome）、测试耗时与输出体积。
             不收集或保存完整 UA、IP、设备标识、账号信息或屏幕内容。
           </p>
         </section>
 
         <section className="bench-card">
+          <h2>测试画面（可选）</h2>
+          <p className="bench-draw-help">
+            可以直接在下方画布上书写或绘制，点击「保存到云端」后，后续基准测试会用这张画面替代内置合成画面（密集测试会将画面复制 3 层）。
+            不保存或不绘制时，继续使用原来的内置合成画面。
+          </p>
+          {contentLoading ? (
+            <p className="bench-empty">正在加载云端画面…</p>
+          ) : (
+            <BenchmarkContentCanvas
+              content={content}
+              onContentChange={handleContentChange}
+              disabled={running || submitting}
+            />
+          )}
+          {contentError && <div className="bench-error">加载云端画面失败：{contentError}</div>}
+        </section>
+
+        <section className="bench-card">
           <div className="bench-run-header">
             <h2>测试项目</h2>
-            <button className="primary" onClick={() => void handleStart()} disabled={running || submitting}>
+            <button className="primary" onClick={() => void handleStart()} disabled={running || submitting || contentLoading}>
               {running ? "测试中…" : "开始测试"}
             </button>
           </div>
