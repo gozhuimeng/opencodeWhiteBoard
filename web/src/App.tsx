@@ -7,6 +7,7 @@ import { loadDraft, saveDraft } from "./storage"
 
 const SESSION_KEY = "wb.sessionId"
 const NO_PROJECT_KEY = "__no_project__"
+const ALL_PROJECTS_KEY = "__all_projects__"
 const PEN_SEEN_KEY = "wb.penSeen"
 const TOUCH_PREF_KEY = "wb.touchDraw"
 const EXPORT_SCALE_KEY = "wb.exportScale"
@@ -114,6 +115,7 @@ export default function App() {
   const [sessionsWarning, setSessionsWarning] = useState<string | null>(null)
   const [sessionsRefreshing, setSessionsRefreshing] = useState(false)
   const [sessionId, setSessionId] = useState("")
+  const [projectFilter, setProjectFilter] = useState<string | null>(null)
   const [uploads, setUploads] = useState<UploadInfo[]>([])
   const [uploadsLoading, setUploadsLoading] = useState(false)
   const [uploadsVersion, setUploadsVersion] = useState(0)
@@ -152,15 +154,41 @@ export default function App() {
     () => sessions.find((session) => session.id === sessionId) ?? null,
     [sessions, sessionId],
   )
-  const selectedProjectKey = selectedSession
-    ? sessionProjectKey(selectedSession)
-    : (sessionProjects[0]?.key ?? "")
-  const projectSessions = useMemo(
-    () => sessionProjects.find((group) => group.key === selectedProjectKey)?.sessions ?? [],
-    [sessionProjects, selectedProjectKey],
+  const effectiveProjectKey =
+    sessions.length === 0
+      ? ALL_PROJECTS_KEY
+      : projectFilter === ALL_PROJECTS_KEY
+        ? ALL_PROJECTS_KEY
+        : projectFilter && sessionProjects.some((group) => group.key === projectFilter)
+          ? projectFilter
+          : selectedSession
+            ? sessionProjectKey(selectedSession)
+            : (sessionProjects[0]?.key ?? ALL_PROJECTS_KEY)
+  const showAllProjects = effectiveProjectKey === ALL_PROJECTS_KEY
+  const visibleSessions = useMemo(
+    () =>
+      showAllProjects
+        ? sessions
+        : (sessionProjects.find((group) => group.key === effectiveProjectKey)?.sessions ?? []),
+    [showAllProjects, sessions, sessionProjects, effectiveProjectKey],
   )
 
+  const formatProjectLabel = (directory?: string | null): string => {
+    if (!directory) return "未分组"
+    const name = sessionDirectoryName(directory) || directory
+    return duplicateProjectNames.has(name) ? directory : name
+  }
+
   const handleProjectChange = (key: string) => {
+    if (key === ALL_PROJECTS_KEY) {
+      setProjectFilter(ALL_PROJECTS_KEY)
+      if (!sessions.some((session) => session.id === sessionId)) {
+        const next = sessions[0]
+        if (next) setSessionId(next.id)
+      }
+      return
+    }
+    setProjectFilter(key)
     const group = sessionProjects.find((item) => item.key === key)
     const next = group?.sessions[0]
     if (next) setSessionId(next.id)
@@ -484,45 +512,37 @@ export default function App() {
             <label className="session-picker-field">
               <span>项目{sessionsSource === "local" ? "（本地）" : ""}</span>
               <select
-                value={selectedProjectKey}
+                value={effectiveProjectKey}
                 onChange={(event) => handleProjectChange(event.target.value)}
                 disabled={sessionProjects.length === 0}
                 title="选择项目目录"
               >
-                {sessionProjects.length === 0 && <option value="">暂无项目</option>}
-                {sessionProjects.map((group) => {
-                  const name =
-                    group.key === NO_PROJECT_KEY
-                      ? "未分组"
-                      : (sessionDirectoryName(group.directory) || group.key)
-                  const label =
-                    group.key !== NO_PROJECT_KEY && duplicateProjectNames.has(name)
-                      ? (group.directory ?? group.key)
-                      : name
-                  return (
-                    <option key={group.key} value={group.key} title={group.directory ?? undefined}>
-                      {label}
-                    </option>
-                  )
-                })}
+                <option value={ALL_PROJECTS_KEY}>全部项目</option>
+                {sessionProjects.map((group) => (
+                  <option key={group.key} value={group.key} title={group.directory ?? undefined}>
+                    {formatProjectLabel(group.directory)}
+                  </option>
+                ))}
               </select>
             </label>
             <label className="session-picker-field">
               <span>会话</span>
               <select
                 value={
-                  projectSessions.some((session) => session.id === sessionId)
+                  visibleSessions.some((session) => session.id === sessionId)
                     ? sessionId
-                    : (projectSessions[0]?.id ?? "")
+                    : (visibleSessions[0]?.id ?? "")
                 }
                 onChange={(event) => setSessionId(event.target.value)}
-                disabled={projectSessions.length === 0}
+                disabled={visibleSessions.length === 0}
                 title="选择目标会话"
               >
-                {projectSessions.length === 0 && <option value="">暂无会话</option>}
-                {projectSessions.map((session) => (
+                {visibleSessions.length === 0 && <option value="">暂无会话</option>}
+                {visibleSessions.map((session) => (
                   <option key={session.id} value={session.id}>
-                    {session.title}
+                    {showAllProjects
+                      ? `${session.title} · ${formatProjectLabel(session.directory)}`
+                      : session.title}
                   </option>
                 ))}
               </select>
