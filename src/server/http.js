@@ -151,11 +151,22 @@ export function createWhiteboardApp({
   sessionProvider,
   opencodeUrl,
   opencodePassword,
+  onPendingChange,
 } = {}) {
   if (!dataDir) throw new Error("dataDir is required")
   if (!token) throw new Error("token is required")
   const actualStore = store || new WhiteboardStore({ dataDir })
   const actualSessionProvider = sessionProvider || createSessionProvider(resolveOpenCodeConfig({ url: opencodeUrl, password: opencodePassword }))
+
+  const notifyPending = (sessionId) => {
+    if (!onPendingChange) return
+    try {
+      const result = onPendingChange(sessionId)
+      if (result && typeof result.catch === "function") result.catch(() => {})
+    } catch {
+      // Notification is best-effort and must never break the request.
+    }
+  }
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -195,6 +206,7 @@ export function createWhiteboardApp({
               annotations: body.annotations,
               meta: body.meta,
             })
+            notifyPending(sessionId)
             sendJson(res, 201, { upload })
             return
           }
@@ -220,6 +232,7 @@ export function createWhiteboardApp({
         if (params && req.method === "POST") {
           const [sessionId, uploadId] = params
           const upload = await actualStore.requeueUpload(sessionId, uploadId)
+          notifyPending(sessionId)
           sendJson(res, 200, { upload })
           return
         }
@@ -228,6 +241,7 @@ export function createWhiteboardApp({
         if (params && req.method === "DELETE") {
           const [sessionId, uploadId] = params
           sendJson(res, 200, await actualStore.deleteUpload(sessionId, uploadId))
+          notifyPending(sessionId)
           return
         }
 
@@ -235,6 +249,7 @@ export function createWhiteboardApp({
         if (params && req.method === "DELETE") {
           const [sessionId, uploadId] = params
           sendJson(res, 200, await actualStore.removePending(sessionId, uploadId))
+          notifyPending(sessionId)
           return
         }
 

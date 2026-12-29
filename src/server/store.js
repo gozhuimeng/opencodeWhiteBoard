@@ -242,19 +242,49 @@ export class WhiteboardStore {
     return records
   }
 
+  imagePath(sessionId, uploadId) {
+    assertSessionId(sessionId)
+    assertUploadId(uploadId)
+    return path.join(this.uploadsDir(sessionId), `${uploadId}.png`)
+  }
+
   async getUpload(sessionId, uploadId) {
     assertSessionId(sessionId)
     assertUploadId(uploadId)
     const dir = this.uploadsDir(sessionId)
     const record = await readJson(path.join(dir, `${uploadId}.json`), null)
     if (!record) throw new HttpError(404, "upload_not_found", "Upload not found")
-    const imagePath = path.join(dir, `${uploadId}.png`)
+    const imagePath = this.imagePath(sessionId, uploadId)
     try {
       await fs.access(imagePath)
     } catch {
       throw new HttpError(404, "upload_not_found", "Upload image not found")
     }
     return { record, imagePath }
+  }
+
+  /**
+   * Atomically takes all pending uploads for a session (used by the prompt hook).
+   * Pending is cleared inside the per-session serialized section so concurrent
+   * prompt admissions cannot attach the same upload twice.
+   */
+  async consumePending(sessionId) {
+    assertSessionId(sessionId)
+    return this.serialize(sessionId, async () => {
+      const pending = await this.readPending(sessionId)
+      if (pending.length === 0) return []
+      const records = []
+      for (const uploadId of pending) {
+        try {
+          const { record } = await this.getUpload(sessionId, uploadId)
+          records.push(record)
+        } catch {
+          // Skip missing or malformed records; the queue is still cleared below.
+        }
+      }
+      await this.writePending(sessionId, [])
+      return records
+    })
   }
 
   async requeueUpload(sessionId, uploadId) {
