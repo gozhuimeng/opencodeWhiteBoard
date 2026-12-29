@@ -1,6 +1,6 @@
 {
   "name": "@zephyr.m/opencode-whiteboard",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "OpenCode V2 server plugin for tablet handwriting whiteboard input",
   "type": "module",
   "license": "MIT",
