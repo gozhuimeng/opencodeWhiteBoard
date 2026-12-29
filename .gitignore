@@ -1,0 +1,28 @@
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+*.tgz
+
+# Local environment and secrets
+.env
+.env.*
+*.secret
+secrets/
+*.pem
+*.key
+
+# Logs and editor files
+*.log
+.DS_Store
+.idea/
+.vscode/
+
+# Local test backups
+.test-backups/
+
+# Unreleased requirements, design notes, plans and local-only records
+docs/local/
+
+# Local agent instructions (not public)
+AGENTS.md
