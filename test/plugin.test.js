@@ -16,6 +16,7 @@ function createFakeContext({ directory, options, sessions = [] }) {
   const rpcs = []
   const emitted = []
   const logs = []
+  const listInputs = []
   const ctx = {
     location: { directory, project: { canonical: directory } },
     options,
@@ -29,7 +30,10 @@ function createFakeContext({ directory, options, sessions = [] }) {
           },
         }
       },
-      list: async () => ({ data: sessions, cursor: {} }),
+      list: async (input) => {
+        listInputs.push(input)
+        return { data: sessions, cursor: {} }
+      },
     },
     rpc: {
       register: async (definition, handlers) => {
@@ -57,7 +61,7 @@ function createFakeContext({ directory, options, sessions = [] }) {
     log: (line) => logs.push(String(line)),
     warn: (line) => logs.push(String(line)),
   }
-  return { ctx, hooks, rpcs, emitted, logs, logger }
+  return { ctx, hooks, rpcs, emitted, logs, logger, listInputs }
 }
 
 async function makeTempData() {
@@ -88,11 +92,11 @@ test("server plugin starts the shared web service, proxies sessions, and registe
     directory,
     options: { host: "127.0.0.1", port: 0, dataDir, token: TOKEN, webDir },
     sessions: [
-      { id: "ses_a", title: "数学", time: { updated: 200 }, directory },
+      { id: "ses_a", title: "数学", time: { updated: 200 }, location: { directory } },
       { id: "ses_b", title: "旧会话", time: { updated: 100 }, archived: 123 },
     ],
   })
-  const setup = createWhiteboardPluginSetup({ logger: fake.logger })
+  const setup = createWhiteboardPluginSetup({ logger: fake.logger, resident: false })
   const cleanup = await setup(fake.ctx)
   try {
     assert.equal(fake.hooks.length, 1)
@@ -111,9 +115,11 @@ test("server plugin starts the shared web service, proxies sessions, and registe
     assert.equal(sessions.status, 200)
     assert.equal(sessions.body.source, "opencode")
     assert.deepEqual(
-      sessions.body.sessions.map((session) => session.id),
-      ["ses_a"],
+      sessions.body.sessions.map((session) => ({ id: session.id, directory: session.directory })),
+      [{ id: "ses_a", directory }],
     )
+    assert.equal(fake.listInputs[0].limit, 50)
+    assert.equal("directory" in fake.listInputs[0], false, "session list is not limited to the active location")
 
     const missingToken = await httpJson(`${base}/api/health`, { token: "wrong" })
     assert.equal(missingToken.status, 401)
@@ -188,7 +194,7 @@ test("JPEG uploads are attached as inline data:image/jpeg mentions with a .jpg n
     options: { host: "127.0.0.1", port: 0, dataDir, token: TOKEN, webDir },
     sessions: [{ id: "ses_jpg", title: "JPEG", time: { updated: 1 }, directory }],
   })
-  const cleanup = await createWhiteboardPluginSetup({ logger: fake.logger })(fake.ctx)
+  const cleanup = await createWhiteboardPluginSetup({ logger: fake.logger, resident: false })(fake.ctx)
   try {
     const base = new URL((await fake.rpcs[0].handlers.info({})).url).origin
     const app0 = Buffer.alloc(18)
@@ -227,7 +233,7 @@ test("concurrent prompt admissions consume pending uploads only once and keep or
     options: { host: "127.0.0.1", port: 0, dataDir, token: TOKEN, webDir },
     sessions: [{ id: "ses_a", title: "Math", time: { updated: 1 }, directory }],
   })
-  const cleanup = await createWhiteboardPluginSetup({ logger: fake.logger })(fake.ctx)
+  const cleanup = await createWhiteboardPluginSetup({ logger: fake.logger, resident: false })(fake.ctx)
   try {
     const base = new URL((await fake.rpcs[0].handlers.info({})).url).origin
     for (const note of ["第一张", "第二张"]) {
@@ -263,7 +269,7 @@ test("multiple locations share one HTTP listener and merge their sessions", asyn
     options,
     sessions: [{ id: "ses_2", title: "Two", time: { updated: 300 } }],
   })
-  const setup = createWhiteboardPluginSetup({ logger: first.logger })
+  const setup = createWhiteboardPluginSetup({ logger: first.logger, resident: false })
   const cleanup1 = await setup(first.ctx)
   const cleanup2 = await setup(second.ctx)
   try {
@@ -294,7 +300,7 @@ test("returns an empty session list with guidance instead of an unattached local
     options: { host: "127.0.0.1", port: 0, dataDir, token: TOKEN, webDir },
     sessions: [],
   })
-  const cleanup = await createWhiteboardPluginSetup({ logger: fake.logger })(fake.ctx)
+  const cleanup = await createWhiteboardPluginSetup({ logger: fake.logger, resident: false })(fake.ctx)
   try {
     const base = new URL((await fake.rpcs[0].handlers.info({})).url).origin
     const response = await httpJson(`${base}/api/sessions`)
@@ -322,8 +328,8 @@ test("separate plugin module instances share one HTTP listener via the runtime k
     options,
     sessions: [{ id: "ses_2", title: "Two", time: { updated: 300 } }],
   })
-  const cleanup1 = await createWhiteboardPluginSetup({ logger: first.logger, runtimeKey })(first.ctx)
-  const cleanup2 = await createWhiteboardPluginSetup({ logger: second.logger, runtimeKey })(second.ctx)
+  const cleanup1 = await createWhiteboardPluginSetup({ logger: first.logger, resident: false, runtimeKey })(first.ctx)
+  const cleanup2 = await createWhiteboardPluginSetup({ logger: second.logger, resident: false, runtimeKey })(second.ctx)
   try {
     const info1 = await first.rpcs[0].handlers.info({})
     const info2 = await second.rpcs[0].handlers.info({})
@@ -341,13 +347,59 @@ test("separate plugin module instances share one HTTP listener via the runtime k
   }
 })
 
+test("service stays resident after all locations unload and lists sessions via the local service fallback", async () => {
+  const { root, dataDir, directory } = await makeTempData()
+  const runtimeKey = Symbol("whiteboard-resident-runtime-test")
+  let fallbackCalls = 0
+  const fake = createFakeContext({
+    directory,
+    options: { host: "127.0.0.1", port: 0, dataDir, token: TOKEN, webDir },
+    sessions: [{ id: "ses_ctx", title: "Context session", time: { updated: 100 } }],
+  })
+  const setup = createWhiteboardPluginSetup({
+    logger: fake.logger,
+    runtimeKey,
+    fetchSessions: async () => {
+      fallbackCalls += 1
+      return [
+        { id: "ses_live", title: "Live session", time: { updated: 500 }, location: { directory: "/tmp/live" } },
+        { id: "ses_archived", title: "Archived", time: { updated: 400 }, archived: 1 },
+      ]
+    },
+  })
+  const cleanup = await setup(fake.ctx)
+  const base = new URL((await fake.rpcs[0].handlers.info({})).url).origin
+  try {
+    const before = await httpJson(`${base}/api/sessions`)
+    assert.deepEqual(before.body.sessions.map((session) => session.id), ["ses_ctx"])
+    assert.equal(fallbackCalls, 0)
+
+    await cleanup()
+    const health = await httpJson(`${base}/api/health`)
+    assert.equal(health.status, 200, "listener must stay alive when the last location unloads")
+    const after = await httpJson(`${base}/api/sessions`)
+    assert.equal(after.status, 200)
+    assert.equal(fallbackCalls, 1)
+    assert.deepEqual(
+      after.body.sessions.map((session) => ({ id: session.id, directory: session.directory })),
+      [{ id: "ses_live", directory: "/tmp/live" }],
+    )
+    assert.equal(after.body.warning, undefined)
+    assert.match(fake.logs.join("\n"), /stays resident/)
+  } finally {
+    await cleanup.stop()
+    delete globalThis[runtimeKey]
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
 test("invalid port option fails fast without leaking state", async () => {
   const { root, dataDir, directory } = await makeTempData()
   const fake = createFakeContext({
     directory,
     options: { host: "127.0.0.1", port: 70000, dataDir, token: TOKEN, webDir },
   })
-  const setup = createWhiteboardPluginSetup({ logger: fake.logger })
+  const setup = createWhiteboardPluginSetup({ logger: fake.logger, resident: false })
   await assert.rejects(() => setup(fake.ctx), /invalid port/)
   await fs.rm(root, { recursive: true, force: true })
 })

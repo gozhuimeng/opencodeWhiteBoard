@@ -43,6 +43,13 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(2)} MB`
 }
 
+function sessionDirectoryName(directory?: string | null): string {
+  if (!directory) return ""
+  const trimmed = directory.replace(/[\\/]+$/, "")
+  const parts = trimmed.split(/[\\/]/)
+  return parts[parts.length - 1] || trimmed
+}
+
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const engineRef = useRef<WhiteboardEngine | null>(null)
@@ -426,11 +433,14 @@ export default function App() {
             <span>会话{sessionsSource === "local" ? "（本地）" : ""}</span>
             <select value={sessionId} onChange={(event) => setSessionId(event.target.value)} disabled={sessions.length === 0}>
               {sessions.length === 0 && <option value="">暂无会话</option>}
-              {sessions.map((session) => (
-                <option key={session.id} value={session.id}>
-                  {session.title}
-                </option>
-              ))}
+              {sessions.map((session) => {
+                const directoryName = sessionDirectoryName(session.directory)
+                return (
+                  <option key={session.id} value={session.id} title={session.directory ?? undefined}>
+                    {directoryName ? `${session.title} · ${directoryName}` : session.title}
+                  </option>
+                )
+              })}
             </select>
           </label>
           <a className="ghost" href="/bench" target="_blank" rel="noreferrer" title="测试当前设备性能">

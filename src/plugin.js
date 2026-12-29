@@ -6,6 +6,7 @@ import { Plugin } from "@opencode/plugin"
 import { WhiteboardRpc } from "./rpc.js"
 import { buildUrls, defaultDataDir, loadOrCreateToken } from "./server/config.js"
 import { createWhiteboardApp } from "./server/http.js"
+import { fetchOpenCodeSessions, resolveOpenCodeConfig } from "./server/sessions.js"
 import { WhiteboardStore } from "./server/store.js"
 
 export const PLUGIN_ID = "opencode-whiteboard"
@@ -45,7 +46,7 @@ function mapSession(session, fallbackDirectory) {
     id: session.id,
     title: session.title || session.id,
     updatedAt: session.time?.updated ?? session.time?.created ?? null,
-    directory: session.directory ?? fallbackDirectory ?? null,
+    directory: session.location?.directory ?? session.directory ?? fallbackDirectory ?? null,
   }
 }
 
@@ -70,6 +71,11 @@ export function createWhiteboardPluginSetup({
   makeStore = (dataDir) => new WhiteboardStore({ dataDir }),
   moduleDirectory = moduleDir,
   runtimeKey,
+  resident = true,
+  fetchSessions = async () => {
+    const config = resolveOpenCodeConfig()
+    return fetchOpenCodeSessions({ opencodeUrl: config.url, opencodePassword: config.password, limit: 50 })
+  },
 } = {}) {
   const state = runtimeKey ? getSharedState(runtimeKey) : createState()
 
@@ -125,15 +131,35 @@ export function createWhiteboardPluginSetup({
   async function listSessions() {
     const sessions = new Map()
     const warnings = []
+    let listed = false
     for (const entry of state.entries.values()) {
       const ctx = entry.ctx
       if (!ctx?.session?.list) continue
       try {
-        const page = await ctx.session.list({ limit: 50, directory: ctx.location?.directory })
+        // No directory filter: let OpenCode return sessions from every project so the
+        // tablet selector is independent of which location loaded the plugin.
+        const page = await ctx.session.list({ limit: 50 })
         const rows = Array.isArray(page?.data) ? page.data : Array.isArray(page) ? page : []
+        listed = true
         for (const session of rows) {
           if (!session || session.archived) continue
           sessions.set(session.id, mapSession(session, ctx.location?.directory))
+        }
+      } catch (error) {
+        warnings.push(error?.message ?? String(error))
+      }
+    }
+    if (!listed) {
+      // All locations may be evicted while the service stays resident. Ask the local
+      // OpenCode service directly so the session picker keeps working.
+      try {
+        const fallback = await fetchSessions()
+        const rows = Array.isArray(fallback) ? fallback : Array.isArray(fallback?.sessions) ? fallback.sessions : []
+        warnings.length = 0
+        listed = true
+        for (const session of rows) {
+          if (!session || session.archived) continue
+          sessions.set(session.id, mapSession(session, null))
         }
       } catch (error) {
         warnings.push(error?.message ?? String(error))
@@ -149,7 +175,7 @@ export function createWhiteboardPluginSetup({
         warning:
           warnings.length > 0
             ? `OpenCode 会话列表暂不可用：${warnings.join("; ")}`
-            : "当前项目还没有 OpenCode 会话，请先在 OpenCode 中创建或打开一个会话，然后刷新白板页的会话列表",
+            : "当前还没有 OpenCode 会话，请先在 OpenCode 中创建或打开一个会话，然后刷新白板页的会话列表",
       }
     }
     return {
@@ -157,6 +183,16 @@ export function createWhiteboardPluginSetup({
       source: "opencode",
       ...(warnings.length > 0 ? { warning: `部分会话列表不可用：${warnings.join("; ")}` } : {}),
     }
+  }
+
+  async function releaseWhenEmpty() {
+    if (state.entries.size !== 0) return
+    if (resident) {
+      const baseUrl = state.url.replace(/\?.*$/, "")
+      logger?.log?.(`[${PLUGIN_ID}] no active locations; web service stays resident at ${baseUrl}`)
+      return
+    }
+    await stopServer()
   }
 
   async function startServer(options) {
@@ -366,7 +402,7 @@ export function createWhiteboardPluginSetup({
       } catch {
         // Ignore cleanup errors after failed setup.
       }
-      if (state.entries.size === 0) await stopServer()
+      await releaseWhenEmpty()
       throw error
     }
 
@@ -376,7 +412,7 @@ export function createWhiteboardPluginSetup({
     )
 
     let disposed = false
-    return async () => {
+    const cleanup = async () => {
       if (disposed) return
       disposed = true
       try {
@@ -391,8 +427,10 @@ export function createWhiteboardPluginSetup({
       }
       if (state.entries.get(key) === entry) state.entries.delete(key)
       if (state.rpcRegs.get(key) === entry.rpcReg) state.rpcRegs.delete(key)
-      if (state.entries.size === 0) await stopServer()
+      await releaseWhenEmpty()
     }
+    cleanup.stop = stopServer
+    return cleanup
   }
 
   return setup
