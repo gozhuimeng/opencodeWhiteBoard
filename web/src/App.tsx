@@ -53,7 +53,7 @@ export default function App() {
   const [selection, setSelection] = useState<Rect | null>(null)
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false, strokeCount: 0 })
   const [note, setNote] = useState("")
-  const [uploading, setUploading] = useState(false)
+  const [uploadStage, setUploadStage] = useState<"idle" | "exporting" | "uploading">("idle")
   const [toast, setToast] = useState<ToastState | null>(null)
 
   const [sessions, setSessions] = useState<SessionInfo[]>([])
@@ -252,9 +252,12 @@ export default function App() {
       showToast("请先切换到「框选」并框选要上传的区域", "error")
       return
     }
-    setUploading(true)
+    setUploadStage("exporting")
     try {
+      const exportStart = performance.now()
       const exported = await engine.exportSelection()
+      const uploadStart = performance.now()
+      setUploadStage("uploading")
       const upload = await api.uploadSelection({
         sessionId,
         blob: exported.blob,
@@ -264,13 +267,16 @@ export default function App() {
           selection: exported.selection,
         },
       })
+      const uploadEnd = performance.now()
       setNote("")
       setUploadsVersion((value) => value + 1)
-      showToast(`已上传 ${upload.id.slice(-6)}，等待下一条消息附带`, "success")
+      const exportMs = Math.round(uploadStart - exportStart)
+      const uploadMs = Math.round(uploadEnd - uploadStart)
+      showToast(`已上传 ${upload.id.slice(-6)}（导出 ${exportMs} ms · 传输 ${uploadMs} ms），等待下一条消息附带`, "success")
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error), "error")
     } finally {
-      setUploading(false)
+      setUploadStage("idle")
     }
   }
 
@@ -432,8 +438,8 @@ export default function App() {
             <span className="selection-info">
               {hasSelection && selection ? `选区 ${Math.round(selection.w)} × ${Math.round(selection.h)}` : "尚未框选"}
             </span>
-            <button className="primary" onClick={handleUpload} disabled={uploading || !hasSelection || !sessionId}>
-              {uploading ? "上传中…" : "上传选区"}
+            <button className="primary" onClick={handleUpload} disabled={uploadStage !== "idle" || !hasSelection || !sessionId}>
+              {uploadStage === "exporting" ? "导出中…" : uploadStage === "uploading" ? "上传中…" : "上传选区"}
             </button>
           </div>
         </section>

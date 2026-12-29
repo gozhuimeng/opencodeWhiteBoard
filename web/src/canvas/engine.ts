@@ -10,6 +10,7 @@ const MIN_ZOOM = 0.08
 const MAX_ZOOM = 12
 const GRID_WORLD_SIZE = 48
 const EXPORT_MAX_SIDE = 1800
+const EXPORT_MAX_SCALE = 3
 
 function newId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID()
@@ -275,7 +276,7 @@ export class WhiteboardEngine {
       throw new Error("请先在画布上框选要上传的区域")
     }
     const natural = Math.max(selection.w, selection.h)
-    const scale = Math.min(4, EXPORT_MAX_SIDE / natural)
+    const scale = Math.min(EXPORT_MAX_SCALE, EXPORT_MAX_SIDE / natural)
     const width = Math.max(1, Math.round(selection.w * scale))
     const height = Math.max(1, Math.round(selection.h * scale))
     const offscreen = document.createElement("canvas")
