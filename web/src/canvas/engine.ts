@@ -25,7 +25,7 @@ function pressureWidthFactor(pressure: number): number {
   return 0.38 + 0.62 * clamp(pressure, 0, 1)
 }
 
-function drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke): void {
+export function drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke): void {
   const points = stroke.points
   if (points.length === 0) return
   ctx.lineCap = "round"

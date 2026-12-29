@@ -3,6 +3,7 @@ import { createReadStream, promises as fs } from "node:fs"
 import http from "node:http"
 import path from "node:path"
 import { createSessionProvider, resolveOpenCodeConfig } from "./sessions.js"
+import { BenchmarkStore, summarizeBenchmark } from "./benchmarks.js"
 import { HttpError, WhiteboardStore, assertSessionId } from "./store.js"
 
 const MAX_BODY_BYTES = 32 * 1024 * 1024
@@ -157,6 +158,7 @@ export function createWhiteboardApp({
   if (!token) throw new Error("token is required")
   const actualStore = store || new WhiteboardStore({ dataDir })
   const actualSessionProvider = sessionProvider || createSessionProvider(resolveOpenCodeConfig({ url: opencodeUrl, password: opencodePassword }))
+  const benchmarkStore = new BenchmarkStore({ dataDir })
 
   const notifyPending = (sessionId) => {
     if (!onPendingChange) return
@@ -187,6 +189,32 @@ export function createWhiteboardApp({
         if (pathname === "/api/sessions" && req.method === "GET") {
           const result = await actualSessionProvider.list()
           sendJson(res, 200, result)
+          return
+        }
+
+        if (pathname === "/api/benchmarks/ping" && req.method === "POST") {
+          const raw = []
+          let total = 0
+          for await (const chunk of req) {
+            total += chunk.length
+            if (total > MAX_BODY_BYTES) throw new HttpError(413, "body_too_large", "Request body is too large")
+            raw.push(chunk)
+          }
+          sendJson(res, 200, { ok: true, bytes: total })
+          return
+        }
+
+        if (pathname === "/api/benchmarks" && req.method === "GET") {
+          const limit = Number(url.searchParams.get("limit") || 20)
+          const runs = await benchmarkStore.list(limit)
+          sendJson(res, 200, { runs: runs.map(summarizeBenchmark) })
+          return
+        }
+
+        if (pathname === "/api/benchmarks" && req.method === "POST") {
+          const body = await readJsonBody(req)
+          const result = await benchmarkStore.add(body)
+          sendJson(res, 201, { run: result.record, analysis: result.analysis })
           return
         }
 
@@ -272,5 +300,5 @@ export function createWhiteboardApp({
     }
   })
 
-  return { server, store: actualStore, sessionProvider: actualSessionProvider }
+  return { server, store: actualStore, sessionProvider: actualSessionProvider, benchmarkStore }
 }

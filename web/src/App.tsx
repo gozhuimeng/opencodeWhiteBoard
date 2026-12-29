@@ -383,6 +383,9 @@ export default function App() {
               ))}
             </select>
           </label>
+          <a className="ghost" href="/bench" target="_blank" rel="noreferrer" title="测试当前设备性能">
+            性能测试
+          </a>
           <button className="ghost" onClick={() => void refreshSessions(false)} disabled={sessionsRefreshing} title="刷新会话列表">
             {sessionsRefreshing ? "刷新中" : "刷新"}
           </button>

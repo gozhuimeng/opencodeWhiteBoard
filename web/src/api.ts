@@ -156,3 +156,84 @@ export async function removePending(sessionId: string, uploadId: string): Promis
 export async function deleteUpload(sessionId: string, uploadId: string): Promise<void> {
   await request<{ ok: boolean }>(uploadUrl(sessionId, uploadId), { method: "DELETE" })
 }
+
+export interface BenchmarkTestRound {
+  ms: number
+  [key: string]: number
+}
+
+export interface BenchmarkTest {
+  id: string
+  name: string
+  category: string | null
+  rounds: BenchmarkTestRound[]
+  medianMs: number
+  minMs: number
+  maxMs: number
+  meanMs: number
+}
+
+export interface BenchmarkDevice {
+  soc: string | null
+  label: string | null
+  platform: string | null
+  browser: string | null
+  cores: number | null
+  memory: number | null
+}
+
+export interface BenchmarkRun {
+  id: string
+  createdAt: number
+  version: number
+  device: BenchmarkDevice
+  startedAt: number | null
+  durationMs: number | null
+  tests: BenchmarkTest[]
+}
+
+export interface BenchmarkFinding {
+  level: "info" | "warning"
+  title: string
+  detail: string
+}
+
+export interface BenchmarkAnalysis {
+  summary: {
+    totalMedianMs: number
+    slowestTest: { id: string; name: string; medianMs: number } | null
+    medians: Record<string, number>
+  }
+  findings: BenchmarkFinding[]
+  previousId: string | null
+}
+
+export interface BenchmarkSummary {
+  id: string
+  createdAt: number
+  device: BenchmarkDevice
+  durationMs: number | null
+  totalMedianMs: number
+  medians: Record<string, number>
+}
+
+export async function pingBenchmark(payload: string): Promise<{ ok: boolean; bytes: number }> {
+  return request<{ ok: boolean; bytes: number }>("/api/benchmarks/ping", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: payload,
+  })
+}
+
+export async function submitBenchmark(payload: unknown): Promise<{ run: BenchmarkRun; analysis: BenchmarkAnalysis }> {
+  return request<{ run: BenchmarkRun; analysis: BenchmarkAnalysis }>("/api/benchmarks", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function listBenchmarks(limit = 10): Promise<BenchmarkSummary[]> {
+  const result = await request<{ runs: BenchmarkSummary[] }>(`/api/benchmarks?limit=${limit}`)
+  return result.runs
+}
