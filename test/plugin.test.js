@@ -247,6 +247,27 @@ test("multiple locations share one HTTP listener and merge their sessions", asyn
   }
 })
 
+test("returns an empty session list with guidance instead of an unattached local session", async () => {
+  const { root, dataDir, directory } = await makeTempData()
+  const fake = createFakeContext({
+    directory,
+    options: { host: "127.0.0.1", port: 0, dataDir, token: TOKEN, webDir },
+    sessions: [],
+  })
+  const cleanup = await createWhiteboardPluginSetup({ logger: fake.logger })(fake.ctx)
+  try {
+    const base = new URL((await fake.rpcs[0].handlers.info({})).url).origin
+    const response = await httpJson(`${base}/api/sessions`)
+    assert.equal(response.status, 200)
+    assert.equal(response.body.source, "opencode")
+    assert.deepEqual(response.body.sessions, [])
+    assert.match(response.body.warning, /还没有 OpenCode 会话/)
+  } finally {
+    await cleanup()
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
 test("separate plugin module instances share one HTTP listener via the runtime key", async () => {
   const { root, dataDir, directory } = await makeTempData()
   const runtimeKey = Symbol("whiteboard-shared-runtime-test")

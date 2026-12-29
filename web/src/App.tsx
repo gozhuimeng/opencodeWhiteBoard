@@ -59,6 +59,7 @@ export default function App() {
   const [sessions, setSessions] = useState<SessionInfo[]>([])
   const [sessionsSource, setSessionsSource] = useState<"opencode" | "local">("local")
   const [sessionsWarning, setSessionsWarning] = useState<string | null>(null)
+  const [sessionsRefreshing, setSessionsRefreshing] = useState(false)
   const [sessionId, setSessionId] = useState("")
   const [uploads, setUploads] = useState<UploadInfo[]>([])
   const [uploadsLoading, setUploadsLoading] = useState(false)
@@ -134,32 +135,49 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Load session list once.
-  useEffect(() => {
-    let cancelled = false
-    void (async () => {
+  const refreshSessions = useCallback(
+    async (silent = false) => {
+      setSessionsRefreshing(true)
       try {
         const result = await api.listSessions()
-        if (cancelled) return
         setSessions(result.sessions)
         setSessionsSource(result.source)
         setSessionsWarning(result.warning ?? null)
-        let saved = ""
-        try {
-          saved = window.localStorage.getItem(SESSION_KEY) ?? ""
-        } catch {
-          saved = ""
-        }
-        const next = result.sessions.find((session) => session.id === saved)?.id ?? result.sessions[0]?.id ?? ""
-        setSessionId(next)
+        setSessionId((current) => {
+          if (current && result.sessions.some((session) => session.id === current)) return current
+          let saved = ""
+          try {
+            saved = window.localStorage.getItem(SESSION_KEY) ?? ""
+          } catch {
+            saved = ""
+          }
+          return result.sessions.find((session) => session.id === saved)?.id ?? result.sessions[0]?.id ?? ""
+        })
       } catch (error) {
-        if (!cancelled) setFatalError(error instanceof Error ? error.message : String(error))
+        if (error instanceof api.ApiError && error.status === 401) setFatalError(error.message)
+        else if (!silent) showToast(error instanceof Error ? error.message : String(error), "error")
+      } finally {
+        setSessionsRefreshing(false)
       }
-    })()
-    return () => {
-      cancelled = true
+    },
+    [showToast],
+  )
+
+  // Load sessions on mount, refresh periodically and when the page becomes visible again.
+  useEffect(() => {
+    void refreshSessions(true)
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refreshSessions(true)
+    }, 8000)
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void refreshSessions(true)
     }
-  }, [])
+    document.addEventListener("visibilitychange", onVisibility)
+    return () => {
+      window.clearInterval(interval)
+      document.removeEventListener("visibilitychange", onVisibility)
+    }
+  }, [refreshSessions])
 
   // Load uploads whenever the session or refresh counter changes.
   useEffect(() => {
@@ -311,6 +329,9 @@ export default function App() {
               ))}
             </select>
           </label>
+          <button className="ghost" onClick={() => void refreshSessions(false)} disabled={sessionsRefreshing} title="刷新会话列表">
+            {sessionsRefreshing ? "刷新中" : "刷新"}
+          </button>
           <button className="ghost history-toggle" onClick={() => setHistoryOpen((open) => !open)}>
             最近上传{uploads.length > 0 ? ` (${uploads.length})` : ""}
             {pendingCount > 0 && <span className="badge">{pendingCount} 待附</span>}
@@ -401,7 +422,7 @@ export default function App() {
             <span className="selection-info">
               {hasSelection && selection ? `选区 ${Math.round(selection.w)} × ${Math.round(selection.h)}` : "尚未框选"}
             </span>
-            <button className="primary" onClick={handleUpload} disabled={uploading || !hasSelection}>
+            <button className="primary" onClick={handleUpload} disabled={uploading || !hasSelection || !sessionId}>
               {uploading ? "上传中…" : "上传选区"}
             </button>
           </div>

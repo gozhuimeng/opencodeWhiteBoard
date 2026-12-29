@@ -6,7 +6,6 @@ import { Plugin } from "@opencode/plugin"
 import { WhiteboardRpc } from "./rpc.js"
 import { buildUrls, defaultDataDir, loadOrCreateToken } from "./server/config.js"
 import { createWhiteboardApp } from "./server/http.js"
-import { LOCAL_SESSION } from "./server/sessions.js"
 import { WhiteboardStore } from "./server/store.js"
 
 export const PLUGIN_ID = "opencode-whiteboard"
@@ -133,10 +132,15 @@ export function createWhiteboardPluginSetup({
     }
     const list = [...sessions.values()].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).slice(0, 50)
     if (list.length === 0) {
+      // Never fall back to an unattached "local" session in plugin mode: the prompt hook
+      // can only attach pending uploads to a real OpenCode session id.
       return {
-        sessions: [LOCAL_SESSION],
-        source: "local",
-        ...(warnings.length > 0 ? { warning: `OpenCode 会话列表不可用，已回退到本地会话：${warnings.join("; ")}` } : {}),
+        sessions: [],
+        source: "opencode",
+        warning:
+          warnings.length > 0
+            ? `OpenCode 会话列表暂不可用：${warnings.join("; ")}`
+            : "当前项目还没有 OpenCode 会话，请先在 OpenCode 中创建或打开一个会话，然后刷新白板页的会话列表",
       }
     }
     return {
