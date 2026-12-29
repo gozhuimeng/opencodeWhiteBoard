@@ -1,0 +1,461 @@
+import { useCallback, useEffect, useRef, useState } from "react"
+import * as api from "./api"
+import type { SessionInfo, UploadInfo } from "./api"
+import { WhiteboardEngine } from "./canvas/engine"
+import type { CanvasDoc, Rect, Stroke, Tool } from "./canvas/types"
+import { loadDraft, saveDraft } from "./storage"
+
+const SESSION_KEY = "wb.sessionId"
+const COLORS = ["#111827", "#2563eb", "#dc2626", "#059669"]
+const TOOLS: Array<{ id: Tool; label: string; hint: string }> = [
+  { id: "pen", label: "画笔", hint: "手写（压感笔 / 鼠标）" },
+  { id: "eraser", label: "橡皮", hint: "擦除整条笔迹" },
+  { id: "select", label: "框选", hint: "框选要上传的区域" },
+]
+
+type ToastTone = "info" | "success" | "error"
+interface ToastState {
+  text: string
+  tone: ToastTone
+}
+
+function newCanvasId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID()
+  return `canvas-${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
+function formatTime(timestamp: number): string {
+  return new Date(timestamp).toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  })
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(2)} MB`
+}
+
+export default function App() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const engineRef = useRef<WhiteboardEngine | null>(null)
+  const docIdRef = useRef<string>("")
+  const docRef = useRef<CanvasDoc | null>(null)
+  const toastTimerRef = useRef<number | null>(null)
+
+  const [ready, setReady] = useState(false)
+  const [tool, setTool] = useState<Tool>("pen")
+  const [color, setColor] = useState(COLORS[0])
+  const [size, setSize] = useState(4.5)
+  const [selection, setSelection] = useState<Rect | null>(null)
+  const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false, strokeCount: 0 })
+  const [note, setNote] = useState("")
+  const [uploading, setUploading] = useState(false)
+  const [toast, setToast] = useState<ToastState | null>(null)
+
+  const [sessions, setSessions] = useState<SessionInfo[]>([])
+  const [sessionsSource, setSessionsSource] = useState<"opencode" | "local">("local")
+  const [sessionsWarning, setSessionsWarning] = useState<string | null>(null)
+  const [sessionId, setSessionId] = useState("")
+  const [uploads, setUploads] = useState<UploadInfo[]>([])
+  const [uploadsLoading, setUploadsLoading] = useState(false)
+  const [uploadsVersion, setUploadsVersion] = useState(0)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [fatalError, setFatalError] = useState<string | null>(null)
+
+  const showToast = useCallback((text: string, tone: ToastTone = "info") => {
+    setToast({ text, tone })
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3200)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    }
+  }, [])
+
+  // Engine lifecycle: create after mount, restore draft, persist changes.
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    let cancelled = false
+
+    const persistStrokes = (strokes: Stroke[]) => {
+      const doc: CanvasDoc = {
+        version: 1,
+        id: docIdRef.current,
+        strokes,
+        updatedAt: Date.now(),
+      }
+      docRef.current = doc
+      void saveDraft(doc)
+    }
+
+    let engine: WhiteboardEngine
+    engine = new WhiteboardEngine(canvas, {
+      onDocChange: persistStrokes,
+      onSelectionChange: (next) => setSelection(next),
+      onStateChange: () => {
+        setHistoryState({
+          canUndo: engine.canUndo(),
+          canRedo: engine.canRedo(),
+          strokeCount: engine.getStrokes().length,
+        })
+      },
+    })
+    engineRef.current = engine
+    engine.setColor(color)
+    engine.setSize(size)
+
+    void (async () => {
+      const draft = await loadDraft()
+      if (cancelled) return
+      const id = draft?.id || newCanvasId()
+      docIdRef.current = id
+      if (draft && Array.isArray(draft.strokes)) {
+        engine.loadStrokes(draft.strokes)
+      }
+      setReady(true)
+    })()
+
+    return () => {
+      cancelled = true
+      if (docRef.current && docRef.current.strokes.length >= 0) {
+        void saveDraft(docRef.current)
+      }
+      engine.destroy()
+      if (engineRef.current === engine) engineRef.current = null
+    }
+    // Engine is created once; tool/color/size are pushed through handlers below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Load session list once.
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        const result = await api.listSessions()
+        if (cancelled) return
+        setSessions(result.sessions)
+        setSessionsSource(result.source)
+        setSessionsWarning(result.warning ?? null)
+        let saved = ""
+        try {
+          saved = window.localStorage.getItem(SESSION_KEY) ?? ""
+        } catch {
+          saved = ""
+        }
+        const next = result.sessions.find((session) => session.id === saved)?.id ?? result.sessions[0]?.id ?? ""
+        setSessionId(next)
+      } catch (error) {
+        if (!cancelled) setFatalError(error instanceof Error ? error.message : String(error))
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // Load uploads whenever the session or refresh counter changes.
+  useEffect(() => {
+    if (!sessionId) {
+      setUploads([])
+      return
+    }
+    try {
+      window.localStorage.setItem(SESSION_KEY, sessionId)
+    } catch {
+      // Ignore storage failures.
+    }
+    let cancelled = false
+    setUploadsLoading(true)
+    api
+      .listUploads(sessionId)
+      .then((list) => {
+        if (!cancelled) setUploads(list)
+      })
+      .catch((error) => {
+        if (!cancelled) showToast(error instanceof Error ? error.message : String(error), "error")
+      })
+      .finally(() => {
+        if (!cancelled) setUploadsLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [sessionId, uploadsVersion, showToast])
+
+  const handleTool = (next: Tool) => {
+    setTool(next)
+    engineRef.current?.setTool(next)
+  }
+
+  const handleColor = (next: string) => {
+    setColor(next)
+    engineRef.current?.setColor(next)
+  }
+
+  const handleSize = (next: number) => {
+    setSize(next)
+    engineRef.current?.setSize(next)
+  }
+
+  const handleClear = () => {
+    const engine = engineRef.current
+    if (!engine || !engine.hasStrokes()) return
+    if (!window.confirm("确定清空当前画布吗？清空后仍可通过撤销恢复。")) return
+    engine.clear()
+  }
+
+  const handleUpload = async () => {
+    const engine = engineRef.current
+    if (!engine) return
+    if (!sessionId) {
+      showToast("请先选择目标会话", "error")
+      return
+    }
+    const currentSelection = engine.getSelection()
+    if (!currentSelection || currentSelection.w < 4 || currentSelection.h < 4) {
+      showToast("请先切换到「框选」并框选要上传的区域", "error")
+      return
+    }
+    setUploading(true)
+    try {
+      const exported = await engine.exportSelection()
+      const upload = await api.uploadSelection({
+        sessionId,
+        blob: exported.blob,
+        annotations: note.trim() ? [note.trim()] : [],
+        meta: {
+          canvasId: docIdRef.current,
+          selection: exported.selection,
+        },
+      })
+      setNote("")
+      setUploadsVersion((value) => value + 1)
+      showToast(`已上传 ${upload.id.slice(-6)}，等待下一条消息附带`, "success")
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error), "error")
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  const handleRequeue = async (upload: UploadInfo) => {
+    try {
+      await api.requeueUpload(sessionId, upload.id)
+      setUploadsVersion((value) => value + 1)
+      showToast("已重新加入待附队列", "success")
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error), "error")
+    }
+  }
+
+  const handleRemovePending = async (upload: UploadInfo) => {
+    try {
+      await api.removePending(sessionId, upload.id)
+      setUploadsVersion((value) => value + 1)
+      showToast("已取消待附", "success")
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error), "error")
+    }
+  }
+
+  const handleDelete = async (upload: UploadInfo) => {
+    if (!window.confirm("删除这条上传记录？删除后无法恢复。")) return
+    try {
+      await api.deleteUpload(sessionId, upload.id)
+      setUploadsVersion((value) => value + 1)
+      showToast("已删除上传记录", "success")
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error), "error")
+    }
+  }
+
+  if (fatalError) {
+    return (
+      <div className="fatal-screen">
+        <div className="fatal-card">
+          <h1>OpenCodeWhiteBoard</h1>
+          <p>{fatalError}</p>
+          <p className="fatal-hint">请使用服务端启动时打印的带 <code>?k=</code> 的完整链接打开本页。</p>
+        </div>
+      </div>
+    )
+  }
+
+  const pendingCount = uploads.filter((upload) => upload.pending).length
+  const hasSelection = Boolean(selection && selection.w >= 4 && selection.h >= 4)
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <span className="brand-mark" />
+          OpenCodeWhiteBoard
+        </div>
+        <div className="topbar-actions">
+          <label className="session-picker">
+            <span>会话{sessionsSource === "local" ? "（本地）" : ""}</span>
+            <select value={sessionId} onChange={(event) => setSessionId(event.target.value)} disabled={sessions.length === 0}>
+              {sessions.length === 0 && <option value="">暂无会话</option>}
+              {sessions.map((session) => (
+                <option key={session.id} value={session.id}>
+                  {session.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button className="ghost history-toggle" onClick={() => setHistoryOpen((open) => !open)}>
+            最近上传{uploads.length > 0 ? ` (${uploads.length})` : ""}
+            {pendingCount > 0 && <span className="badge">{pendingCount} 待附</span>}
+          </button>
+        </div>
+      </header>
+
+      {sessionsWarning && <div className="banner">{sessionsWarning}</div>}
+
+      <main className="workspace">
+        <canvas ref={canvasRef} className="board" />
+
+        <aside className="toolbar" aria-label="白板工具">
+          <div className="tool-group">
+            {TOOLS.map((item) => (
+              <button
+                key={item.id}
+                className={`tool ${tool === item.id ? "active" : ""}`}
+                title={item.hint}
+                onClick={() => handleTool(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <span className="divider" />
+          <div className="tool-group colors" aria-label="颜色">
+            {COLORS.map((value) => (
+              <button
+                key={value}
+                className={`swatch ${color === value ? "active" : ""}`}
+                style={{ backgroundColor: value }}
+                title={value}
+                aria-label={`颜色 ${value}`}
+                onClick={() => handleColor(value)}
+              />
+            ))}
+          </div>
+          <label className="size-control" title="笔迹粗细">
+            <span>粗细</span>
+            <input
+              type="range"
+              min="1.5"
+              max="12"
+              step="0.5"
+              value={size}
+              onChange={(event) => handleSize(Number(event.target.value))}
+            />
+          </label>
+          <span className="divider" />
+          <div className="tool-group">
+            <button className="tool" disabled={!historyState.canUndo} onClick={() => engineRef.current?.undo()}>
+              撤销
+            </button>
+            <button className="tool" disabled={!historyState.canRedo} onClick={() => engineRef.current?.redo()}>
+              重做
+            </button>
+            <button className="tool" disabled={historyState.strokeCount === 0} onClick={handleClear}>
+              清空
+            </button>
+          </div>
+          <span className="divider" />
+          <div className="tool-group">
+            <button className="tool icon" title="缩小" onClick={() => engineRef.current?.zoomBy(1 / 1.25)}>
+              −
+            </button>
+            <button className="tool" title="适应已写内容" onClick={() => engineRef.current?.fitContent()}>
+              适应
+            </button>
+            <button className="tool icon" title="放大" onClick={() => engineRef.current?.zoomBy(1.25)}>
+              ＋
+            </button>
+          </div>
+        </aside>
+
+        {tool === "select" && !hasSelection && <div className="hint">在画布上拖动，框选要上传的区域</div>}
+
+        <section className="bottombar">
+          <input
+            className="note-input"
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            placeholder="简短备注（可选，随图片一起作为文字批注）"
+            maxLength={500}
+            enterKeyHint="done"
+          />
+          <div className="upload-area">
+            <span className="selection-info">
+              {hasSelection && selection ? `选区 ${Math.round(selection.w)} × ${Math.round(selection.h)}` : "尚未框选"}
+            </span>
+            <button className="primary" onClick={handleUpload} disabled={uploading || !hasSelection}>
+              {uploading ? "上传中…" : "上传选区"}
+            </button>
+          </div>
+        </section>
+
+        {historyOpen && (
+          <aside className="history-drawer">
+            <div className="history-header">
+              <strong>最近上传</strong>
+              <button className="ghost" onClick={() => setHistoryOpen(false)}>
+                关闭
+              </button>
+            </div>
+            <div className="history-body">
+              {uploadsLoading && uploads.length === 0 && <p className="empty">加载中…</p>}
+              {!uploadsLoading && uploads.length === 0 && <p className="empty">这个会话还没有上传记录</p>}
+              {uploads.map((upload) => (
+                <article key={upload.id} className="history-item">
+                  <img
+                    src={api.uploadImageUrl(sessionId, upload.id)}
+                    alt="手写上传"
+                    loading="lazy"
+                    onClick={() => window.open(api.uploadImageUrl(sessionId, upload.id), "_blank", "noopener")}
+                  />
+                  <div className="history-meta">
+                    <div className="history-row">
+                      <span>{formatTime(upload.createdAt)}</span>
+                      {upload.pending ? <span className="tag pending">待附</span> : <span className="tag">已存档</span>}
+                    </div>
+                    <div className="history-sub">
+                      {upload.width && upload.height ? `${upload.width}×${upload.height} · ` : ""}
+                      {formatBytes(upload.bytes)}
+                    </div>
+                    {upload.annotations.length > 0 && <p className="history-note">{upload.annotations.join("\n")}</p>}
+                    <div className="history-actions">
+                      {upload.pending ? (
+                        <button onClick={() => handleRemovePending(upload)}>取消待附</button>
+                      ) : (
+                        <button onClick={() => handleRequeue(upload)}>重新待附</button>
+                      )}
+                      <button className="danger" onClick={() => handleDelete(upload)}>
+                        删除
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </aside>
+        )}
+
+        {!ready && <div className="loading">正在恢复草稿…</div>}
+        {toast && <div className={`toast ${toast.tone}`}>{toast.text}</div>}
+      </main>
+    </div>
+  )
+}
