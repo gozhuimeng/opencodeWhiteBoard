@@ -6,6 +6,7 @@ import type { CanvasDoc, ExportFormat, Rect, Stroke, Tool } from "./canvas/types
 import { loadDraft, saveDraft } from "./storage"
 
 const SESSION_KEY = "wb.sessionId"
+const NO_PROJECT_KEY = "__no_project__"
 const PEN_SEEN_KEY = "wb.penSeen"
 const TOUCH_PREF_KEY = "wb.touchDraw"
 const EXPORT_SCALE_KEY = "wb.exportScale"
@@ -48,6 +49,10 @@ function sessionDirectoryName(directory?: string | null): string {
   const trimmed = directory.replace(/[\\/]+$/, "")
   const parts = trimmed.split(/[\\/]/)
   return parts[parts.length - 1] || trimmed
+}
+
+function sessionProjectKey(session: SessionInfo): string {
+  return session.directory || NO_PROJECT_KEY
 }
 
 export default function App() {
@@ -114,6 +119,52 @@ export default function App() {
   const [uploadsVersion, setUploadsVersion] = useState(0)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [fatalError, setFatalError] = useState<string | null>(null)
+
+  const sessionProjects = useMemo(() => {
+    const groups = new Map<
+      string,
+      { key: string; directory: string | null; sessions: SessionInfo[]; updatedAt: number }
+    >()
+    for (const session of sessions) {
+      const key = sessionProjectKey(session)
+      let group = groups.get(key)
+      if (!group) {
+        group = { key, directory: session.directory ?? null, sessions: [], updatedAt: 0 }
+        groups.set(key, group)
+      }
+      group.sessions.push(session)
+      group.updatedAt = Math.max(group.updatedAt, session.updatedAt ?? 0)
+    }
+    return [...groups.values()].sort((a, b) => b.updatedAt - a.updatedAt)
+  }, [sessions])
+
+  const duplicateProjectNames = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const group of sessionProjects) {
+      if (group.key === NO_PROJECT_KEY) continue
+      const name = sessionDirectoryName(group.directory) || group.key
+      counts.set(name, (counts.get(name) ?? 0) + 1)
+    }
+    return new Set([...counts.entries()].filter(([, count]) => count > 1).map(([name]) => name))
+  }, [sessionProjects])
+
+  const selectedSession = useMemo(
+    () => sessions.find((session) => session.id === sessionId) ?? null,
+    [sessions, sessionId],
+  )
+  const selectedProjectKey = selectedSession
+    ? sessionProjectKey(selectedSession)
+    : (sessionProjects[0]?.key ?? "")
+  const projectSessions = useMemo(
+    () => sessionProjects.find((group) => group.key === selectedProjectKey)?.sessions ?? [],
+    [sessionProjects, selectedProjectKey],
+  )
+
+  const handleProjectChange = (key: string) => {
+    const group = sessionProjects.find((item) => item.key === key)
+    const next = group?.sessions[0]
+    if (next) setSessionId(next.id)
+  }
 
   const showToast = useCallback((text: string, tone: ToastTone = "info") => {
     setToast({ text, tone })
@@ -429,20 +480,54 @@ export default function App() {
           OpenCodeWhiteBoard
         </div>
         <div className="topbar-actions">
-          <label className="session-picker">
-            <span>会话{sessionsSource === "local" ? "（本地）" : ""}</span>
-            <select value={sessionId} onChange={(event) => setSessionId(event.target.value)} disabled={sessions.length === 0}>
-              {sessions.length === 0 && <option value="">暂无会话</option>}
-              {sessions.map((session) => {
-                const directoryName = sessionDirectoryName(session.directory)
-                return (
-                  <option key={session.id} value={session.id} title={session.directory ?? undefined}>
-                    {directoryName ? `${session.title} · ${directoryName}` : session.title}
+          <div className="session-picker">
+            <label className="session-picker-field">
+              <span>项目{sessionsSource === "local" ? "（本地）" : ""}</span>
+              <select
+                value={selectedProjectKey}
+                onChange={(event) => handleProjectChange(event.target.value)}
+                disabled={sessionProjects.length === 0}
+                title="选择项目目录"
+              >
+                {sessionProjects.length === 0 && <option value="">暂无项目</option>}
+                {sessionProjects.map((group) => {
+                  const name =
+                    group.key === NO_PROJECT_KEY
+                      ? "未分组"
+                      : (sessionDirectoryName(group.directory) || group.key)
+                  const label =
+                    group.key !== NO_PROJECT_KEY && duplicateProjectNames.has(name)
+                      ? (group.directory ?? group.key)
+                      : name
+                  return (
+                    <option key={group.key} value={group.key} title={group.directory ?? undefined}>
+                      {label}
+                    </option>
+                  )
+                })}
+              </select>
+            </label>
+            <label className="session-picker-field">
+              <span>会话</span>
+              <select
+                value={
+                  projectSessions.some((session) => session.id === sessionId)
+                    ? sessionId
+                    : (projectSessions[0]?.id ?? "")
+                }
+                onChange={(event) => setSessionId(event.target.value)}
+                disabled={projectSessions.length === 0}
+                title="选择目标会话"
+              >
+                {projectSessions.length === 0 && <option value="">暂无会话</option>}
+                {projectSessions.map((session) => (
+                  <option key={session.id} value={session.id}>
+                    {session.title}
                   </option>
-                )
-              })}
-            </select>
-          </label>
+                ))}
+              </select>
+            </label>
+          </div>
           <a className="ghost" href="/bench" target="_blank" rel="noreferrer" title="测试当前设备性能">
             性能测试
           </a>
