@@ -39,15 +39,30 @@ function drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke): void {
     ctx.fill()
     return
   }
+  // Stylus events can produce thousands of points per stroke. One stroke() call per
+  // segment is pathologically slow on tablets, so collect segments into a few
+  // pressure-width buckets and stroke each bucket once as a Path2D.
+  const minFactor = 0.38
+  const maxFactor = 1
+  const levels = 5
+  const buckets = new Map<number, Path2D>()
   for (let index = 1; index < points.length; index += 1) {
     const previous = points[index - 1]
     const current = points[index]
-    const width = stroke.size * ((pressureWidthFactor(previous.p) + pressureWidthFactor(current.p)) / 2)
-    ctx.lineWidth = Math.max(0.45, width)
-    ctx.beginPath()
-    ctx.moveTo(previous.x, previous.y)
-    ctx.lineTo(current.x, current.y)
-    ctx.stroke()
+    const factor = (pressureWidthFactor(previous.p) + pressureWidthFactor(current.p)) / 2
+    const level = Math.max(0, Math.min(levels, Math.round(((factor - minFactor) / (maxFactor - minFactor)) * levels)))
+    let path = buckets.get(level)
+    if (!path) {
+      path = new Path2D()
+      buckets.set(level, path)
+    }
+    path.moveTo(previous.x, previous.y)
+    path.lineTo(current.x, current.y)
+  }
+  for (const [level, path] of buckets) {
+    const factor = minFactor + (level / levels) * (maxFactor - minFactor)
+    ctx.lineWidth = Math.max(0.45, stroke.size * factor)
+    ctx.stroke(path)
   }
 }
 
@@ -270,7 +285,9 @@ export class WhiteboardEngine {
     this.requestRender()
   }
 
-  async exportSelection(upscale = 1): Promise<{ blob: Blob; width: number; height: number; selection: Rect }> {
+  async exportSelection(
+    upscale = 1,
+  ): Promise<{ blob: Blob; width: number; height: number; selection: Rect; drawMs: number; encodeMs: number }> {
     const selection = this.selection
     if (!selection || selection.w < 4 || selection.h < 4) {
       throw new Error("请先在画布上框选要上传的区域")
@@ -287,6 +304,7 @@ export class WhiteboardEngine {
     offscreen.height = height
     const context = offscreen.getContext("2d")
     if (!context) throw new Error("无法创建导出画布")
+    const drawStart = performance.now()
     context.fillStyle = "#ffffff"
     context.fillRect(0, 0, width, height)
     context.save()
@@ -298,13 +316,15 @@ export class WhiteboardEngine {
       if (strokeIntersectsRect(stroke, selection)) drawStroke(context, stroke)
     }
     context.restore()
+    const encodeStart = performance.now()
     const blob = await new Promise<Blob>((resolve, reject) => {
       offscreen.toBlob((result) => {
         if (result) resolve(result)
         else reject(new Error("导出 PNG 失败"))
       }, "image/png")
     })
-    return { blob, width, height, selection: { ...selection } }
+    const encodeEnd = performance.now()
+    return { blob, width, height, selection: { ...selection }, drawMs: encodeStart - drawStart, encodeMs: encodeEnd - encodeStart }
   }
 
   private emitHistory(): void {
@@ -373,7 +393,15 @@ export class WhiteboardEngine {
   private appendPoint(event: PointerEvent): void {
     if (!this.currentStroke) return
     const world = this.screenToWorld(event.clientX, event.clientY)
-    this.currentStroke.points.push({ x: world.x, y: world.y, p: this.pressureOf(event) })
+    const pressure = this.pressureOf(event)
+    const last = this.currentStroke.points[this.currentStroke.points.length - 1]
+    if (last) {
+      const dx = world.x - last.x
+      const dy = world.y - last.y
+      // Drop sub-pixel samples produced by high-frequency stylus events.
+      if (dx * dx + dy * dy < 0.16 && Math.abs(pressure - last.p) < 0.05) return
+    }
+    this.currentStroke.points.push({ x: world.x, y: world.y, p: pressure })
   }
 
   private onContextMenu = (event: Event): void => {

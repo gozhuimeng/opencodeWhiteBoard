@@ -291,7 +291,7 @@ export default function App() {
       const exportMs = Math.round(uploadStart - exportStart)
       const uploadMs = Math.round(uploadEnd - uploadStart)
       showToast(
-        `已上传 ${upload.id.slice(-6)}（${exported.width}×${exported.height}，导出 ${exportMs} ms · 传输 ${uploadMs} ms），等待下一条消息附带`,
+        `已上传 ${upload.id.slice(-6)}（${exported.width}×${exported.height} · 导出 ${exportMs} ms [绘制 ${Math.round(exported.drawMs)} / 编码 ${Math.round(exported.encodeMs)}] · 传输 ${uploadMs} ms），等待下一条消息附带`,
         "success",
       )
     } catch (error) {
