@@ -219,6 +219,36 @@ export function analyzeBenchmark(record, previous = null) {
     add(level, "网络上传（64KB）", `中位 ${formatMs(upload)}${upload > 300 ? "，网络延迟偏高，请检查平板到 OpenCode 主机的链路。" : "，网络链路正常。"}`)
   }
 
+  for (const [label, prefix] of [
+    ["JPEG", "export_jpeg"],
+    ["PNG", "export_png"],
+  ]) {
+    const series = [2, 3, 4]
+      .map((scale) => [scale, findTest(map, `${prefix}_${scale}x`)])
+      .filter((entry) => entry[1] !== null)
+    if (series.length < 2) continue
+    const first = series[0]
+    const last = series[series.length - 1]
+    const pixelRatio = (last[0] / first[0]) ** 2
+    const timeRatio = last[1] / Math.max(first[1], 0.01)
+    const text = series.map(([scale, ms]) => `${scale}× ${formatMs(ms)}`).join(" → ")
+    add(
+      "info",
+      `${label} 多倍采样开销`,
+      `450×270 基准内容：${text}。${last[0]}× 输出像素数是 ${first[0]}× 的 ${pixelRatio.toFixed(1)} 倍，中位耗时约 ${timeRatio.toFixed(1)} 倍。`,
+    )
+    const maxScale = series[series.length - 1][0]
+    const maxMs = series[series.length - 1][1]
+    const threshold = label === "PNG" ? 800 : 300
+    if (maxScale === 4 && maxMs > threshold) {
+      add(
+        "warning",
+        `${label} 4× 上采样偏慢`,
+        `4× 上采样（1800×1080）中位 ${formatMs(maxMs)}。日常建议保持默认 1×，确需更清晰时优先 2×/3×；大图或 PNG 4× 的编码开销明显更高。`,
+      )
+    }
+  }
+
   const sorted = [...record.tests].sort((a, b) => b.medianMs - a.medianMs)
   if (sorted.length > 0) {
     const slowest = sorted[0]

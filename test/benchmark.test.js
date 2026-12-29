@@ -144,6 +144,34 @@ test("stores sanitized benchmark results, returns analysis and lists summaries",
   assert.equal(list.runs[0].device.soc, "Test SoC")
 })
 
+test("analyzes 2x/3x/4x upscaled export cases", async () => {
+  const response = await api("/api/benchmarks", {
+    method: "POST",
+    body: JSON.stringify({
+      version: 1,
+      device: { soc: "Scale SoC", label: "平板", platform: "Android", browser: "Chrome", cores: 8, memory: 4 },
+      tests: [
+        { id: "export_jpeg_2x", name: "JPEG 2x", category: "export", rounds: [round(100, { width: 900, height: 540 }), round(110), round(105)] },
+        { id: "export_jpeg_3x", name: "JPEG 3x", category: "export", rounds: [round(200), round(210), round(205)] },
+        { id: "export_jpeg_4x", name: "JPEG 4x", category: "export", rounds: [round(420, { width: 1800, height: 1080 }), round(400), round(410)] },
+        { id: "export_png_2x", name: "PNG 2x", category: "export", rounds: [round(120), round(130), round(125)] },
+        { id: "export_png_3x", name: "PNG 3x", category: "export", rounds: [round(500), round(520), round(510)] },
+        { id: "export_png_4x", name: "PNG 4x", category: "export", rounds: [round(1500), round(1600), round(1550)] },
+      ],
+    }),
+  })
+  assert.equal(response.status, 201)
+  const { analysis } = await response.json()
+  const titles = analysis.findings.map((finding) => finding.title)
+  assert.ok(titles.includes("JPEG 多倍采样开销"))
+  assert.ok(titles.includes("PNG 多倍采样开销"))
+  assert.ok(titles.includes("PNG 4× 上采样偏慢"))
+  const jpegFinding = analysis.findings.find((finding) => finding.title === "JPEG 多倍采样开销")
+  assert.match(jpegFinding.detail, /2× 105ms → 3× 205ms → 4× 410ms/)
+  assert.match(jpegFinding.detail, /4\.0 倍/)
+  assert.match(jpegFinding.detail, /3\.9 倍/)
+})
+
 test("compares against the previous run with the same SoC", async () => {
   const second = benchmarkPayload({
     device: { soc: "test soc", label: "平板", platform: "Android", browser: "Chrome", cores: 8, memory: 4 },

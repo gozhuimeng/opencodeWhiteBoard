@@ -127,6 +127,37 @@ async function runExportTest(
   return { ms: end - drawStart, details }
 }
 
+async function runScaledExportTest(
+  scale: number,
+  mime: "image/jpeg" | "image/png",
+): Promise<BenchmarkCaseResult> {
+  // A 450×270 base canvas keeps 2×/3×/4× outputs (900×540 / 1350×810 / 1800×1080)
+  // below the app's 1800px long-side cap so each multiplier tests a distinct size.
+  const baseWidth = 450
+  const baseHeight = 270
+  const strokes = makeStrokes(baseWidth, baseHeight, 14, 100, 20261232)
+  const width = baseWidth * scale
+  const height = baseHeight * scale
+  const { canvas, ctx } = createCanvas(width, height)
+  const drawStart = performance.now()
+  ctx.setTransform(scale, 0, 0, scale, 0, 0)
+  for (const stroke of strokes) drawStroke(ctx, stroke)
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  const drawEnd = performance.now()
+  const blob = await blobFromCanvas(canvas, mime, mime === "image/jpeg" ? 0.92 : undefined)
+  const end = performance.now()
+  return {
+    ms: end - drawStart,
+    details: {
+      drawMs: Math.round((drawEnd - drawStart) * 100) / 100,
+      encodeMs: Math.round((end - drawEnd) * 100) / 100,
+      bytes: blob.size,
+      width,
+      height,
+    },
+  }
+}
+
 export function createBenchmarkCases(): BenchmarkCase[] {
   const typicalLarge = () => makeStrokes(1120, 770, 30, 160, 20261229)
   const denseLarge = () => makeStrokes(1120, 770, 70, 260, 20261230)
@@ -181,6 +212,48 @@ export function createBenchmarkCases(): BenchmarkCase[] {
       category: "export",
       description: "与 JPEG 密集笔迹相同内容，1× 导出 PNG",
       run: () => runExportTest(denseLarge(), 1120, 770, "image/png"),
+    },
+    {
+      id: "export_jpeg_2x",
+      name: "导出 JPEG · 2× 上采样 900×540",
+      category: "export",
+      description: "450×270 基准内容（14 条笔迹 1400 点）按 2× 渲染后导出 JPEG",
+      run: () => runScaledExportTest(2, "image/jpeg"),
+    },
+    {
+      id: "export_jpeg_3x",
+      name: "导出 JPEG · 3× 上采样 1350×810",
+      category: "export",
+      description: "450×270 基准内容按 3× 渲染后导出 JPEG",
+      run: () => runScaledExportTest(3, "image/jpeg"),
+    },
+    {
+      id: "export_jpeg_4x",
+      name: "导出 JPEG · 4× 上采样 1800×1080",
+      category: "export",
+      description: "450×270 基准内容按 4× 渲染后导出 JPEG（1800×1080，未超过 1800 长边上限）",
+      run: () => runScaledExportTest(4, "image/jpeg"),
+    },
+    {
+      id: "export_png_2x",
+      name: "导出 PNG · 2× 上采样 900×540",
+      category: "export",
+      description: "450×270 基准内容按 2× 渲染后导出 PNG",
+      run: () => runScaledExportTest(2, "image/png"),
+    },
+    {
+      id: "export_png_3x",
+      name: "导出 PNG · 3× 上采样 1350×810",
+      category: "export",
+      description: "450×270 基准内容按 3× 渲染后导出 PNG",
+      run: () => runScaledExportTest(3, "image/png"),
+    },
+    {
+      id: "export_png_4x",
+      name: "导出 PNG · 4× 上采样 1800×1080",
+      category: "export",
+      description: "450×270 基准内容按 4× 渲染后导出 PNG（1800×1080，未超过 1800 长边上限）",
+      run: () => runScaledExportTest(4, "image/png"),
     },
     {
       id: "upload_64kb",
