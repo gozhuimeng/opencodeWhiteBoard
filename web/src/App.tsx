@@ -179,7 +179,8 @@ export default function App() {
     }
   }, [refreshSessions])
 
-  // Load uploads whenever the session or refresh counter changes.
+  // Load uploads whenever the session or refresh counter changes, refresh silently
+  // while visible (so pending tags clear after a prompt hook consumes them) and on focus.
   useEffect(() => {
     if (!sessionId) {
       setUploads([])
@@ -191,20 +192,29 @@ export default function App() {
       // Ignore storage failures.
     }
     let cancelled = false
-    setUploadsLoading(true)
-    api
-      .listUploads(sessionId)
-      .then((list) => {
+    const load = async (silent: boolean) => {
+      if (!silent) setUploadsLoading(true)
+      try {
+        const list = await api.listUploads(sessionId)
         if (!cancelled) setUploads(list)
-      })
-      .catch((error) => {
-        if (!cancelled) showToast(error instanceof Error ? error.message : String(error), "error")
-      })
-      .finally(() => {
-        if (!cancelled) setUploadsLoading(false)
-      })
+      } catch (error) {
+        if (!cancelled && !silent) showToast(error instanceof Error ? error.message : String(error), "error")
+      } finally {
+        if (!cancelled && !silent) setUploadsLoading(false)
+      }
+    }
+    void load(false)
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load(true)
+    }, 4000)
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void load(true)
+    }
+    document.addEventListener("visibilitychange", onVisibility)
     return () => {
       cancelled = true
+      window.clearInterval(interval)
+      document.removeEventListener("visibilitychange", onVisibility)
     }
   }, [sessionId, uploadsVersion, showToast])
 
