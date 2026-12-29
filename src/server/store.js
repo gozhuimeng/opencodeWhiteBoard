@@ -9,6 +9,7 @@ export const MAX_ANNOTATION_LENGTH = 2000
 const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 const UPLOAD_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+const JPEG_SIGNATURE = Buffer.from([0xff, 0xd8, 0xff])
 
 export class HttpError extends Error {
   constructor(status, code, message) {
@@ -41,22 +42,64 @@ function readPngSize(buffer) {
   return { width, height }
 }
 
-export function decodePngBase64(imageBase64) {
+function readJpegSize(buffer) {
+  let offset = 2
+  while (offset + 3 < buffer.length) {
+    if (buffer[offset] !== 0xff) {
+      offset += 1
+      continue
+    }
+    let marker = buffer[offset + 1]
+    offset += 2
+    while (marker === 0xff && offset < buffer.length) {
+      marker = buffer[offset]
+      offset += 1
+    }
+    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue
+    if (marker === 0xd9 || marker === 0xda) break
+    if (offset + 2 > buffer.length) break
+    const length = buffer.readUInt16BE(offset)
+    if (length < 2) break
+    const isSof =
+      (marker >= 0xc0 && marker <= 0xc3) ||
+      (marker >= 0xc5 && marker <= 0xc7) ||
+      (marker >= 0xc9 && marker <= 0xcb) ||
+      (marker >= 0xcd && marker <= 0xcf)
+    if (isSof && offset + 7 <= buffer.length) {
+      const height = buffer.readUInt16BE(offset + 3)
+      const width = buffer.readUInt16BE(offset + 5)
+      if (width && height) return { width, height }
+    }
+    offset += length
+  }
+  return null
+}
+
+export function decodeImageBase64(imageBase64) {
   if (typeof imageBase64 !== "string" || imageBase64.length === 0) {
     throw new HttpError(400, "invalid_image", "imageBase64 is required")
   }
-  const stripped = imageBase64.replace(/^data:image\/png;base64,/, "").replace(/\s+/g, "")
+  const stripped = imageBase64.replace(/^data:image\/[A-Za-z0-9.+-]+;base64,/, "").replace(/\s+/g, "")
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(stripped)) {
     throw new HttpError(400, "invalid_image", "imageBase64 is not valid base64")
   }
   const buffer = Buffer.from(stripped, "base64")
-  if (buffer.length < PNG_SIGNATURE.length || !buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
-    throw new HttpError(400, "invalid_image", "image must be a PNG")
-  }
   if (buffer.length > MAX_IMAGE_BYTES) {
     throw new HttpError(413, "image_too_large", `image exceeds ${MAX_IMAGE_BYTES} bytes`)
   }
-  return buffer
+  if (buffer.length >= PNG_SIGNATURE.length && buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
+    return { buffer, mime: "image/png", ext: "png", size: readPngSize(buffer) }
+  }
+  if (buffer.length >= JPEG_SIGNATURE.length && buffer.subarray(0, JPEG_SIGNATURE.length).equals(JPEG_SIGNATURE)) {
+    return { buffer, mime: "image/jpeg", ext: "jpg", size: readJpegSize(buffer) }
+  }
+  throw new HttpError(400, "invalid_image", "image must be a PNG or JPEG")
+}
+
+export function decodePngBase64(imageBase64) {
+  const image = decodeImageBase64(imageBase64)
+  if (image.mime !== "image/png") throw new HttpError(400, "invalid_image", "image must be a PNG")
+  return image.buffer
 }
 
 export function normalizeAnnotations(value) {
@@ -169,10 +212,11 @@ export class WhiteboardStore {
 
   async addUpload({ sessionId, imageBase64, annotations, meta }) {
     assertSessionId(sessionId)
-    const buffer = decodePngBase64(imageBase64)
+    const image = decodeImageBase64(imageBase64)
+    const buffer = image.buffer
     const cleanAnnotations = normalizeAnnotations(annotations)
     const cleanMeta = normalizeMeta(meta)
-    const size = readPngSize(buffer)
+    const size = image.size
 
     return this.serialize(sessionId, async () => {
       const dir = this.uploadsDir(sessionId)
@@ -188,12 +232,12 @@ export class WhiteboardStore {
           throw error
         }
       }
-      const filename = `${id}.png`
+      const filename = `${id}.${image.ext}`
       const record = {
         id,
         sessionId,
         filename,
-        mime: "image/png",
+        mime: image.mime,
         bytes: buffer.length,
         sha256: createHash("sha256").update(buffer).digest("hex"),
         width: size?.width ?? null,
@@ -232,7 +276,7 @@ export class WhiteboardStore {
       }
       if (!record || typeof record.id !== "string") continue
       try {
-        await fs.access(path.join(dir, `${record.id}.png`))
+        await fs.access(path.join(dir, record.filename || `${record.id}.png`))
       } catch {
         continue
       }
@@ -242,10 +286,11 @@ export class WhiteboardStore {
     return records
   }
 
-  imagePath(sessionId, uploadId) {
+  imagePath(sessionId, uploadId, filename) {
     assertSessionId(sessionId)
     assertUploadId(uploadId)
-    return path.join(this.uploadsDir(sessionId), `${uploadId}.png`)
+    const name = filename ? path.basename(filename) : `${uploadId}.png`
+    return path.join(this.uploadsDir(sessionId), name)
   }
 
   async getUpload(sessionId, uploadId) {
@@ -254,7 +299,7 @@ export class WhiteboardStore {
     const dir = this.uploadsDir(sessionId)
     const record = await readJson(path.join(dir, `${uploadId}.json`), null)
     if (!record) throw new HttpError(404, "upload_not_found", "Upload not found")
-    const imagePath = this.imagePath(sessionId, uploadId)
+    const imagePath = this.imagePath(sessionId, uploadId, record.filename)
     try {
       await fs.access(imagePath)
     } catch {
@@ -317,7 +362,9 @@ export class WhiteboardStore {
     assertUploadId(uploadId)
     return this.serialize(sessionId, async () => {
       const dir = this.uploadsDir(sessionId)
-      await fs.rm(path.join(dir, `${uploadId}.png`), { force: true })
+      const record = await readJson(path.join(dir, `${uploadId}.json`), null)
+      await fs.rm(path.join(dir, record?.filename || `${uploadId}.png`), { force: true })
+      await fs.rm(path.join(dir, `${uploadId}.jpg`), { force: true })
       await fs.rm(path.join(dir, `${uploadId}.json`), { force: true })
       const pending = await this.readPending(sessionId)
       await this.writePending(

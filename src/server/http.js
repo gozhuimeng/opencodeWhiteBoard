@@ -218,7 +218,7 @@ export function createWhiteboardApp({
           const { imagePath, record } = await actualStore.getUpload(sessionId, uploadId)
           const stat = await fs.stat(imagePath)
           res.writeHead(200, {
-            "content-type": "image/png",
+            "content-type": record.mime || "image/png",
             "content-length": stat.size,
             "cache-control": "private, max-age=30",
             "x-whiteboard-upload-id": record.id,

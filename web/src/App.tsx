@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import * as api from "./api"
 import type { SessionInfo, UploadInfo } from "./api"
 import { WhiteboardEngine } from "./canvas/engine"
-import type { CanvasDoc, Rect, Stroke, Tool } from "./canvas/types"
+import type { CanvasDoc, ExportFormat, Rect, Stroke, Tool } from "./canvas/types"
 import { loadDraft, saveDraft } from "./storage"
 
 const SESSION_KEY = "wb.sessionId"
 const EXPORT_SCALE_KEY = "wb.exportScale"
+const EXPORT_FORMAT_KEY = "wb.exportFormat"
 const COLORS = ["#111827", "#2563eb", "#dc2626", "#059669"]
 const TOOLS: Array<{ id: Tool; label: string; hint: string }> = [
   { id: "pen", label: "画笔", hint: "手写（压感笔 / 鼠标）" },
@@ -60,6 +61,13 @@ export default function App() {
       return saved === 2 || saved === 3 ? saved : 1
     } catch {
       return 1
+    }
+  })
+  const [exportFormat, setExportFormat] = useState<ExportFormat>(() => {
+    try {
+      return window.localStorage.getItem(EXPORT_FORMAT_KEY) === "png" ? "png" : "jpeg"
+    } catch {
+      return "jpeg"
     }
   })
   const [uploadStage, setUploadStage] = useState<"idle" | "exporting" | "uploading">("idle")
@@ -251,6 +259,15 @@ export default function App() {
     }
   }
 
+  const handleExportFormat = (next: ExportFormat) => {
+    setExportFormat(next)
+    try {
+      window.localStorage.setItem(EXPORT_FORMAT_KEY, next)
+    } catch {
+      // Ignore storage failures.
+    }
+  }
+
   const handleClear = () => {
     const engine = engineRef.current
     if (!engine || !engine.hasStrokes()) return
@@ -273,7 +290,7 @@ export default function App() {
     setUploadStage("exporting")
     try {
       const exportStart = performance.now()
-      const exported = await engine.exportSelection(exportScale)
+      const exported = await engine.exportSelection(exportScale, exportFormat)
       const uploadStart = performance.now()
       setUploadStage("uploading")
       const upload = await api.uploadSelection({
@@ -291,7 +308,7 @@ export default function App() {
       const exportMs = Math.round(uploadStart - exportStart)
       const uploadMs = Math.round(uploadEnd - uploadStart)
       showToast(
-        `已上传 ${upload.id.slice(-6)}（${exported.width}×${exported.height} · 导出 ${exportMs} ms [绘制 ${Math.round(exported.drawMs)} / 编码 ${Math.round(exported.encodeMs)}] · 传输 ${uploadMs} ms），等待下一条消息附带`,
+        `已上传 ${upload.id.slice(-6)}（${exported.width}×${exported.height} ${exportFormat === "jpeg" ? "JPEG" : "PNG"} · 导出 ${exportMs} ms [绘制 ${Math.round(exported.drawMs)} / 编码 ${Math.round(exported.encodeMs)}] · 传输 ${uploadMs} ms），等待下一条消息附带`,
         "success",
       )
     } catch (error) {
@@ -456,6 +473,17 @@ export default function App() {
             enterKeyHint="done"
           />
           <div className="upload-area">
+            <label className="scale-control" title="JPEG 编码快很多，适合移动端；PNG 无损但平板 PNG 压缩可能很慢">
+              <span>格式</span>
+              <select
+                value={exportFormat}
+                disabled={uploadStage !== "idle"}
+                onChange={(event) => handleExportFormat(event.target.value === "png" ? "png" : "jpeg")}
+              >
+                <option value="jpeg">JPEG 快速</option>
+                <option value="png">PNG 无损</option>
+              </select>
+            </label>
             <label className="scale-control" title="默认按原始像素导出；2×/3× 提升清晰度但导出更慢（长边上限 1800）">
               <span>输出</span>
               <select

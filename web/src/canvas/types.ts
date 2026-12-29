@@ -1,4 +1,5 @@
 export type Tool = "pen" | "eraser" | "select"
+export type ExportFormat = "jpeg" | "png"
 
 export interface Point {
   x: number

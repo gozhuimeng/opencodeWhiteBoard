@@ -1,4 +1,4 @@
-import type { Point, Rect, Stroke, Tool, Viewport } from "./types"
+import type { ExportFormat, Point, Rect, Stroke, Tool, Viewport } from "./types"
 
 export interface EngineOptions {
   onDocChange?: (strokes: Stroke[]) => void
@@ -287,6 +287,7 @@ export class WhiteboardEngine {
 
   async exportSelection(
     upscale = 1,
+    format: ExportFormat = "jpeg",
   ): Promise<{ blob: Blob; width: number; height: number; selection: Rect; drawMs: number; encodeMs: number }> {
     const selection = this.selection
     if (!selection || selection.w < 4 || selection.h < 4) {
@@ -317,11 +318,16 @@ export class WhiteboardEngine {
     }
     context.restore()
     const encodeStart = performance.now()
+    const mime = format === "png" ? "image/png" : "image/jpeg"
     const blob = await new Promise<Blob>((resolve, reject) => {
-      offscreen.toBlob((result) => {
-        if (result) resolve(result)
-        else reject(new Error("导出 PNG 失败"))
-      }, "image/png")
+      offscreen.toBlob(
+        (result) => {
+          if (result) resolve(result)
+          else reject(new Error(`导出 ${format.toUpperCase()} 失败`))
+        },
+        mime,
+        format === "png" ? undefined : 0.92,
+      )
     })
     const encodeEnd = performance.now()
     return { blob, width, height, selection: { ...selection }, drawMs: encodeStart - drawStart, encodeMs: encodeEnd - encodeStart }

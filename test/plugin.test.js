@@ -181,6 +181,45 @@ test("server plugin starts the shared web service, proxies sessions, and registe
   }
 })
 
+test("JPEG uploads are attached as inline data:image/jpeg mentions with a .jpg name", async () => {
+  const { root, dataDir, directory } = await makeTempData()
+  const fake = createFakeContext({
+    directory,
+    options: { host: "127.0.0.1", port: 0, dataDir, token: TOKEN, webDir },
+    sessions: [{ id: "ses_jpg", title: "JPEG", time: { updated: 1 }, directory }],
+  })
+  const cleanup = await createWhiteboardPluginSetup({ logger: fake.logger })(fake.ctx)
+  try {
+    const base = new URL((await fake.rpcs[0].handlers.info({})).url).origin
+    const app0 = Buffer.alloc(18)
+    app0.writeUInt16BE(0xffe0, 0)
+    app0.writeUInt16BE(16, 2)
+    const sof = Buffer.alloc(19)
+    sof.writeUInt16BE(0xffc0, 0)
+    sof.writeUInt16BE(17, 2)
+    sof[4] = 8
+    sof.writeUInt16BE(480, 5)
+    sof.writeUInt16BE(640, 7)
+    sof[9] = 3
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8]), app0, sof, Buffer.from([0xff, 0xd9])])
+    const res = await httpJson(`${base}/api/sessions/ses_jpg/uploads`, {
+      method: "POST",
+      body: { imageBase64: jpeg.toString("base64"), annotations: [] },
+    })
+    assert.equal(res.status, 201)
+    const event = { sessionID: "ses_jpg", prompt: { text: "检查" }, delivery: "steer" }
+    await fake.hooks[0].callback(event)
+    assert.equal(event.prompt.files.length, 1)
+    const file = event.prompt.files[0]
+    assert.ok(file.uri.startsWith("data:image/jpeg;base64,"))
+    assert.match(file.name, /^whiteboard-\d{8}-\d{6}-[0-9a-f]{4}\.jpg$/)
+    assert.deepEqual(Buffer.from(file.uri.split(",")[1], "base64"), jpeg)
+  } finally {
+    await cleanup()
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
 test("concurrent prompt admissions consume pending uploads only once and keep order", async () => {
   const { root, dataDir, directory } = await makeTempData()
   const fake = createFakeContext({

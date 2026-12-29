@@ -162,6 +162,40 @@ test("stores uploads per session, queues pending items and serves the original P
   await assert.rejects(fs.access(metaPath))
 })
 
+function makeFakeJpeg(width = 640, height = 480) {
+  const app0 = Buffer.alloc(18)
+  app0.writeUInt16BE(0xffe0, 0)
+  app0.writeUInt16BE(16, 2)
+  const sof = Buffer.alloc(19)
+  sof.writeUInt16BE(0xffc0, 0)
+  sof.writeUInt16BE(17, 2)
+  sof[4] = 8
+  sof.writeUInt16BE(height, 5)
+  sof.writeUInt16BE(width, 7)
+  sof[9] = 3
+  return Buffer.concat([Buffer.from([0xff, 0xd8]), app0, sof, Buffer.from([0xff, 0xd9])])
+}
+
+test("accepts JPEG uploads and serves the original bytes with the recorded mime type", async () => {
+  const jpeg = makeFakeJpeg(640, 480)
+  const response = await upload("s_jpeg", {
+    imageBase64: `data:image/jpeg;base64,${jpeg.toString("base64")}`,
+    annotations: ["jpeg note"],
+  })
+  assert.equal(response.status, 201)
+  const { upload: created } = await response.json()
+  assert.equal(created.mime, "image/jpeg")
+  assert.match(created.filename, /\.jpg$/)
+  assert.equal(created.width, 640)
+  assert.equal(created.height, 480)
+  const jpgPath = path.join(dataDir, "sessions", "s_jpeg", "uploads", `${created.id}.jpg`)
+  assert.deepEqual(await fs.readFile(jpgPath), jpeg)
+  const image = await api(`/api/sessions/s_jpeg/uploads/${created.id}/image`)
+  assert.equal(image.status, 200)
+  assert.equal(image.headers.get("content-type"), "image/jpeg")
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), jpeg)
+})
+
 test("rejects unsafe session ids and missing uploads", async () => {
   const badSession = await api("/api/sessions/bad%2Fid/uploads")
   assert.equal(badSession.status, 400)

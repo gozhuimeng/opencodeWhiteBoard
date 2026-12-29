@@ -54,7 +54,8 @@ function whiteboardFilename(upload) {
   const pad = (value) => String(value).padStart(2, "0")
   const stamp = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`
   const suffix = String(upload.id ?? "").replace(/[^A-Za-z0-9]/g, "").slice(-4).padStart(4, "0")
-  return `whiteboard-${stamp}-${suffix}.png`
+  const ext = upload.mime === "image/jpeg" || String(upload.filename ?? "").toLowerCase().endsWith(".jpg") ? "jpg" : "png"
+  return `whiteboard-${stamp}-${suffix}.${ext}`
 }
 
 /**
@@ -248,7 +249,7 @@ export function createWhiteboardPluginSetup({
     const attached = []
     const notes = []
     for (const upload of uploads) {
-      const imagePath = store.imagePath(event.sessionID, upload.id)
+      const imagePath = store.imagePath(event.sessionID, upload.id, upload.filename)
       try {
         await access(imagePath)
       } catch {
@@ -265,6 +266,7 @@ export function createWhiteboardPluginSetup({
         : []
       attached.push({
         data,
+        mime: upload.mime === "image/jpeg" ? "image/jpeg" : "image/png",
         name: whiteboardFilename(upload),
         description: annotations.length > 0 ? annotations.join("；") : "tablet whiteboard selection",
       })
@@ -294,7 +296,7 @@ export function createWhiteboardPluginSetup({
     }
 
     const files = attached.map((item, index) => ({
-      uri: `data:image/png;base64,${item.data}`,
+      uri: `data:${item.mime};base64,${item.data}`,
       name: item.name,
       description: item.description,
       mention: mentions[index],
