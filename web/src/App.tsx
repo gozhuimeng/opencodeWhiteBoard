@@ -477,7 +477,7 @@ export default function App() {
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark" />
-          OpenCodeWhiteBoard
+          <span className="brand-name">OpenCodeWhiteBoard</span>
         </div>
         <div className="topbar-actions">
           <div className="session-picker">
@@ -528,16 +528,18 @@ export default function App() {
               </select>
             </label>
           </div>
-          <a className="ghost" href="/bench" target="_blank" rel="noreferrer" title="测试当前设备性能">
-            性能测试
-          </a>
-          <button className="ghost" onClick={() => void refreshSessions(false)} disabled={sessionsRefreshing} title="刷新会话列表">
-            {sessionsRefreshing ? "刷新中" : "刷新"}
-          </button>
-          <button className="ghost history-toggle" onClick={() => setHistoryOpen((open) => !open)}>
-            最近上传{uploads.length > 0 ? ` (${uploads.length})` : ""}
-            {pendingCount > 0 && <span className="badge">{pendingCount} 待附</span>}
-          </button>
+          <div className="topbar-buttons">
+            <a className="ghost" href="/bench" target="_blank" rel="noreferrer" title="测试当前设备性能">
+              性能测试
+            </a>
+            <button className="ghost" onClick={() => void refreshSessions(false)} disabled={sessionsRefreshing} title="刷新会话列表">
+              {sessionsRefreshing ? "刷新中" : "刷新"}
+            </button>
+            <button className="ghost history-toggle" onClick={() => setHistoryOpen((open) => !open)}>
+              最近上传{uploads.length > 0 ? ` (${uploads.length})` : ""}
+              {pendingCount > 0 && <span className="badge">{pendingCount} 待附</span>}
+            </button>
+          </div>
         </div>
       </header>
 
