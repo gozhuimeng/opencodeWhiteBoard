@@ -541,7 +541,7 @@ export default function App() {
                 {visibleSessions.map((session) => (
                   <option key={session.id} value={session.id}>
                     {showAllProjects
-                      ? `${session.title} · ${formatProjectLabel(session.directory)}`
+                      ? `${session.title} / ${formatProjectLabel(session.directory)}`
                       : session.title}
                   </option>
                 ))}
