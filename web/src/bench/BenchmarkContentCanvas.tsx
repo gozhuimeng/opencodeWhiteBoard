@@ -132,7 +132,6 @@ export default function BenchmarkContentCanvas({ content, onContentChange, disab
 
   const onPointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (disabledRef.current) return
-    if (event.pointerType === "touch") return
     if (event.pointerType === "mouse" && event.button !== 0) return
     if (activePointerRef.current !== null) return
     event.preventDefault()

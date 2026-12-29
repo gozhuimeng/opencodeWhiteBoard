@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import * as api from "./api"
 import type { SessionInfo, UploadInfo } from "./api"
 import { WhiteboardEngine } from "./canvas/engine"
@@ -6,6 +6,8 @@ import type { CanvasDoc, ExportFormat, Rect, Stroke, Tool } from "./canvas/types
 import { loadDraft, saveDraft } from "./storage"
 
 const SESSION_KEY = "wb.sessionId"
+const PEN_SEEN_KEY = "wb.penSeen"
+const TOUCH_PREF_KEY = "wb.touchDraw"
 const EXPORT_SCALE_KEY = "wb.exportScale"
 const EXPORT_FORMAT_KEY = "wb.exportFormat"
 const COLORS = ["#111827", "#2563eb", "#dc2626", "#059669"]
@@ -55,6 +57,28 @@ export default function App() {
   const [selection, setSelection] = useState<Rect | null>(null)
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false, strokeCount: 0 })
   const [note, setNote] = useState("")
+  const [touchPref, setTouchPref] = useState<"auto" | "on" | "off">(() => {
+    try {
+      const saved = window.localStorage.getItem(TOUCH_PREF_KEY)
+      return saved === "on" || saved === "off" ? saved : "auto"
+    } catch {
+      return "auto"
+    }
+  })
+  const [penSeen, setPenSeen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(PEN_SEEN_KEY) === "1"
+    } catch {
+      return false
+    }
+  })
+  const touchPrefRef = useRef(touchPref)
+  touchPrefRef.current = touchPref
+  const supportsTouch = useMemo(
+    () => typeof navigator !== "undefined" && (navigator.maxTouchPoints > 0 || "ontouchstart" in window),
+    [],
+  )
+  const touchDraw = touchPref === "on" ? true : touchPref === "off" ? false : !penSeen
   const [exportScale, setExportScale] = useState<1 | 2 | 3>(() => {
     try {
       const saved = Number(window.localStorage.getItem(EXPORT_SCALE_KEY))
@@ -124,10 +148,22 @@ export default function App() {
           strokeCount: engine.getStrokes().length,
         })
       },
+      onPenDetected: () => {
+        try {
+          window.localStorage.setItem(PEN_SEEN_KEY, "1")
+        } catch {
+          // Ignore storage failures.
+        }
+        setPenSeen(true)
+        if (touchPrefRef.current === "auto") {
+          showToast("检测到主动笔，已切换为仅笔防误触；需要时可在工具栏开启「手指绘制」", "info")
+        }
+      },
     })
     engineRef.current = engine
     engine.setColor(color)
     engine.setSize(size)
+    engine.setTouchDraw(touchDraw)
 
     void (async () => {
       const draft = await loadDraft()
@@ -151,6 +187,20 @@ export default function App() {
     // Engine is created once; tool/color/size are pushed through handlers below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => {
+    engineRef.current?.setTouchDraw(touchDraw)
+  }, [touchDraw])
+
+  const handleToggleTouchDraw = () => {
+    const next = !touchDraw
+    setTouchPref(next ? "on" : "off")
+    try {
+      window.localStorage.setItem(TOUCH_PREF_KEY, next ? "on" : "off")
+    } catch {
+      // Ignore storage failures.
+    }
+  }
 
   const refreshSessions = useCallback(
     async (silent = false) => {
@@ -413,6 +463,15 @@ export default function App() {
                 {item.label}
               </button>
             ))}
+            {supportsTouch && (
+              <button
+                className={`tool touch-toggle ${touchDraw ? "active" : ""}`}
+                title="开启后可用手指或普通电容笔绘制；关闭后仅主动笔/鼠标绘制，启用掌托防误触"
+                onClick={handleToggleTouchDraw}
+              >
+                {touchDraw ? "手指绘制 开" : "手指绘制 关"}
+              </button>
+            )}
           </div>
           <span className="divider" />
           <div className="tool-group colors" aria-label="颜色">

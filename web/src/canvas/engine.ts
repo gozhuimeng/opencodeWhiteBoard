@@ -5,6 +5,7 @@ export interface EngineOptions {
   onDocChange?: (strokes: Stroke[]) => void
   onSelectionChange?: (selection: Rect | null) => void
   onStateChange?: () => void
+  onPenDetected?: () => void
 }
 
 const MIN_ZOOM = 0.08
@@ -124,8 +125,13 @@ export class WhiteboardEngine {
   private size = 4.5
   private viewport: Viewport = { x: 0, y: 0, zoom: 1 }
   private selection: Rect | null = null
+  private selectionBeforeDrag: Rect | null = null
   private selectStart: Point | null = null
   private activePointerId: number | null = null
+  private activePointerType: "pen" | "mouse" | "touch" | null = null
+  private touchDraw = true
+  private suppressTouchDraw = false
+  private penReported = false
   private touches = new Map<number, { x: number; y: number }>()
   private pinch: { cx: number; cy: number; dist: number } | null = null
   private cssWidth = 0
@@ -219,6 +225,15 @@ export class WhiteboardEngine {
 
   setSize(size: number): void {
     this.size = clamp(size, 1, 24)
+  }
+
+  setTouchDraw(enabled: boolean): void {
+    this.touchDraw = enabled
+    if (!enabled && this.activePointerType === "touch") this.cancelActiveInteraction()
+  }
+
+  isTouchDrawEnabled(): boolean {
+    return this.touchDraw
   }
 
   undo(): void {
@@ -351,12 +366,24 @@ export class WhiteboardEngine {
         // Ignore if the pointer is already gone.
       }
     }
+    if (this.tool === "eraser" && this.eraseSnapshot) {
+      this.strokes = this.eraseSnapshot
+    }
     this.activePointerId = null
+    this.activePointerType = null
     this.currentStroke = null
     this.selectStart = null
+    this.selectionBeforeDrag = null
     this.eraseSnapshot = null
     this.pinch = null
+    this.suppressTouchDraw = false
     this.touches.clear()
+  }
+
+  private notifyPen(): void {
+    if (this.penReported) return
+    this.penReported = true
+    this.options.onPenDetected?.()
   }
 
   private updateCursor(): void {
@@ -418,23 +445,9 @@ export class WhiteboardEngine {
     event.preventDefault()
   }
 
-  private onPointerDown = (event: PointerEvent): void => {
-    if (event.pointerType === "touch") {
-      if (this.activePointerId !== null) return
-      event.preventDefault()
-      this.touches.set(event.pointerId, { x: event.clientX, y: event.clientY })
-      try {
-        this.canvas.setPointerCapture(event.pointerId)
-      } catch {
-        // Ignore pointers that cannot be captured.
-      }
-      if (this.touches.size >= 2) this.pinch = this.pinchState()
-      return
-    }
-    if (event.pointerType === "mouse" && event.button !== 0) return
-    if (this.activePointerId !== null) return
-    event.preventDefault()
+  private beginInteraction(event: PointerEvent, pointerType: "pen" | "mouse" | "touch"): void {
     this.activePointerId = event.pointerId
+    this.activePointerType = pointerType
     try {
       this.canvas.setPointerCapture(event.pointerId)
     } catch {
@@ -442,6 +455,7 @@ export class WhiteboardEngine {
     }
     const world = this.screenToWorld(event.clientX, event.clientY)
     if (this.tool === "select") {
+      this.selectionBeforeDrag = this.selection ? { ...this.selection } : null
       this.selectStart = { x: world.x, y: world.y, p: 0 }
       this.selection = { x: world.x, y: world.y, w: 0, h: 0 }
       this.options.onSelectionChange?.(this.selection)
@@ -462,12 +476,7 @@ export class WhiteboardEngine {
     this.requestRender()
   }
 
-  private onPointerMove = (event: PointerEvent): void => {
-    if (event.pointerType === "touch") {
-      this.handleTouchMove(event)
-      return
-    }
-    if (event.pointerId !== this.activePointerId) return
+  private moveInteraction(event: PointerEvent): void {
     event.preventDefault()
     if (this.tool === "select" && this.selectStart) {
       const world = this.screenToWorld(event.clientX, event.clientY)
@@ -492,24 +501,60 @@ export class WhiteboardEngine {
     }
   }
 
-  private onPointerUp = (event: PointerEvent): void => {
-    if (event.pointerType === "touch") {
-      this.touches.delete(event.pointerId)
-      if (this.touches.size < 2) this.pinch = null
-      if (this.touches.size === 0) this.pinch = null
-      return
+  private cancelActiveInteraction(): void {
+    if (this.activePointerId === null) return
+    const pointerType = this.activePointerType
+    if (pointerType !== "touch") {
+      try {
+        this.canvas.releasePointerCapture(this.activePointerId)
+      } catch {
+        // Ignore pointers that are already released.
+      }
     }
-    if (event.pointerId !== this.activePointerId) return
+    this.activePointerId = null
+    this.activePointerType = null
+    if (this.tool === "eraser" && this.eraseSnapshot) this.strokes = this.eraseSnapshot
+    if (this.tool === "select") {
+      this.selection = this.selectionBeforeDrag
+      this.options.onSelectionChange?.(this.selection)
+    }
+    this.currentStroke = null
+    this.selectStart = null
+    this.selectionBeforeDrag = null
+    this.eraseSnapshot = null
+    this.requestRender()
+  }
+
+  private finishInteraction(event: PointerEvent, commit: boolean): void {
+    const pointerId = this.activePointerId
+    const pointerType = this.activePointerType
+    if (pointerId === null) return
     try {
-      this.canvas.releasePointerCapture(event.pointerId)
+      this.canvas.releasePointerCapture(pointerId)
     } catch {
       // Ignore if the pointer is already released.
     }
     this.activePointerId = null
+    this.activePointerType = null
+
+    if (!commit) {
+      if (this.tool === "eraser" && this.eraseSnapshot) this.strokes = this.eraseSnapshot
+      if (this.tool === "select") {
+        this.selection = this.selectionBeforeDrag
+        this.options.onSelectionChange?.(this.selection)
+      }
+      this.currentStroke = null
+      this.selectStart = null
+      this.selectionBeforeDrag = null
+      this.eraseSnapshot = null
+      this.requestRender()
+      return
+    }
 
     if (this.tool === "select") {
       const selection = this.selection
       this.selectStart = null
+      this.selectionBeforeDrag = null
       if (!selection || selection.w < 4 || selection.h < 4) {
         this.selection = null
         this.options.onSelectionChange?.(null)
@@ -541,7 +586,88 @@ export class WhiteboardEngine {
       this.emitHistory()
     } else {
       this.requestRender()
+      void pointerType
     }
+  }
+
+  private onPointerDown = (event: PointerEvent): void => {
+    if (event.pointerType === "pen") this.notifyPen()
+    if (event.pointerType === "mouse" && event.button !== 0) return
+    if (event.pointerType === "touch") {
+      // Ignore fingers/palms while an active pen or mouse stroke is in progress.
+      if (this.activePointerId !== null && this.activePointerType !== "touch") return
+      event.preventDefault()
+      this.touches.set(event.pointerId, { x: event.clientX, y: event.clientY })
+      try {
+        this.canvas.setPointerCapture(event.pointerId)
+      } catch {
+        // Ignore pointers that cannot be captured.
+      }
+      if (this.touches.size >= 2) {
+        if (this.activePointerType === "touch") this.cancelActiveInteraction()
+        this.suppressTouchDraw = true
+        this.pinch = this.pinchState()
+        this.requestRender()
+        return
+      }
+      if (!this.touchDraw || this.suppressTouchDraw || this.activePointerId !== null) return
+      this.beginInteraction(event, "touch")
+      return
+    }
+    if (this.activePointerId !== null) {
+      if (this.activePointerType !== "touch") return
+      // Pen/mouse takes over from a single-finger touch stroke.
+      this.cancelActiveInteraction()
+      this.touches.clear()
+      this.pinch = null
+    }
+    // A pen/mouse interaction ignores any resting fingers/palms.
+    this.touches.clear()
+    this.pinch = null
+    this.suppressTouchDraw = false
+    event.preventDefault()
+    this.beginInteraction(event, event.pointerType === "pen" ? "pen" : "mouse")
+  }
+
+  private onPointerMove = (event: PointerEvent): void => {
+    if (event.pointerType === "pen") this.notifyPen()
+    if (event.pointerType === "touch") {
+      if (!this.touches.has(event.pointerId)) return
+      this.touches.set(event.pointerId, { x: event.clientX, y: event.clientY })
+      if (this.touches.size >= 2) {
+        if (this.activePointerType === "touch") this.cancelActiveInteraction()
+        this.suppressTouchDraw = true
+        this.updatePinch(event)
+        return
+      }
+      if (event.pointerId === this.activePointerId && this.activePointerType === "touch") {
+        this.moveInteraction(event)
+      }
+      return
+    }
+    if (event.pointerId !== this.activePointerId) return
+    this.moveInteraction(event)
+  }
+
+  private onPointerUp = (event: PointerEvent): void => {
+    if (event.pointerType === "touch") {
+      const wasActive = event.pointerId === this.activePointerId && this.activePointerType === "touch"
+      this.touches.delete(event.pointerId)
+      if (this.touches.size < 2) this.pinch = null
+      if (this.touches.size === 0) this.suppressTouchDraw = false
+      if (wasActive) {
+        this.finishInteraction(event, event.type !== "pointercancel")
+      } else {
+        try {
+          this.canvas.releasePointerCapture(event.pointerId)
+        } catch {
+          // Ignore pointers that are already released.
+        }
+      }
+      return
+    }
+    if (event.pointerId !== this.activePointerId) return
+    this.finishInteraction(event, event.type !== "pointercancel")
   }
 
   private eraseAt(x: number, y: number): void {
@@ -564,9 +690,7 @@ export class WhiteboardEngine {
     }
   }
 
-  private handleTouchMove(event: PointerEvent): void {
-    if (!this.touches.has(event.pointerId)) return
-    this.touches.set(event.pointerId, { x: event.clientX, y: event.clientY })
+  private updatePinch(event: PointerEvent): void {
     if (this.touches.size < 2) return
     event.preventDefault()
     const next = this.pinchState()

@@ -331,7 +331,7 @@ export default function BenchmarkPage() {
         <section className="bench-card">
           <h2>测试画面（可选）</h2>
           <p className="bench-draw-help">
-            可以直接在下方画布上书写或绘制，点击「保存到云端」后，后续基准测试会用这张画面替代内置合成画面（密集测试会将画面复制 3 层）。
+            可以用触控笔、手指或鼠标在下方画布上书写或绘制，点击「保存到云端」后，后续基准测试会用这张画面替代内置合成画面（密集测试会将画面复制 3 层）。
             不保存或不绘制时，继续使用原来的内置合成画面。
           </p>
           {contentLoading ? (
