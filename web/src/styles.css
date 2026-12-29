@@ -333,6 +333,25 @@ button {
   flex-shrink: 0;
 }
 
+.scale-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.scale-control select {
+  min-height: 38px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 13px;
+}
+
 .selection-info {
   display: none;
   color: var(--muted);
@@ -635,8 +654,18 @@ button {
     padding-left: 4px;
   }
 
+  .scale-control span {
+    display: none;
+  }
+
+  .upload-area {
+    gap: 6px;
+  }
+
   .primary {
-    min-width: 130px;
+    min-width: 118px;
+    padding-left: 14px;
+    padding-right: 14px;
   }
 
   .hint {

@@ -6,6 +6,7 @@ import type { CanvasDoc, Rect, Stroke, Tool } from "./canvas/types"
 import { loadDraft, saveDraft } from "./storage"
 
 const SESSION_KEY = "wb.sessionId"
+const EXPORT_SCALE_KEY = "wb.exportScale"
 const COLORS = ["#111827", "#2563eb", "#dc2626", "#059669"]
 const TOOLS: Array<{ id: Tool; label: string; hint: string }> = [
   { id: "pen", label: "画笔", hint: "手写（压感笔 / 鼠标）" },
@@ -53,6 +54,14 @@ export default function App() {
   const [selection, setSelection] = useState<Rect | null>(null)
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false, strokeCount: 0 })
   const [note, setNote] = useState("")
+  const [exportScale, setExportScale] = useState<1 | 2 | 3>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem(EXPORT_SCALE_KEY))
+      return saved === 2 || saved === 3 ? saved : 1
+    } catch {
+      return 1
+    }
+  })
   const [uploadStage, setUploadStage] = useState<"idle" | "exporting" | "uploading">("idle")
   const [toast, setToast] = useState<ToastState | null>(null)
 
@@ -233,6 +242,15 @@ export default function App() {
     engineRef.current?.setSize(next)
   }
 
+  const handleExportScale = (next: 1 | 2 | 3) => {
+    setExportScale(next)
+    try {
+      window.localStorage.setItem(EXPORT_SCALE_KEY, String(next))
+    } catch {
+      // Ignore storage failures.
+    }
+  }
+
   const handleClear = () => {
     const engine = engineRef.current
     if (!engine || !engine.hasStrokes()) return
@@ -255,7 +273,7 @@ export default function App() {
     setUploadStage("exporting")
     try {
       const exportStart = performance.now()
-      const exported = await engine.exportSelection()
+      const exported = await engine.exportSelection(exportScale)
       const uploadStart = performance.now()
       setUploadStage("uploading")
       const upload = await api.uploadSelection({
@@ -272,7 +290,10 @@ export default function App() {
       setUploadsVersion((value) => value + 1)
       const exportMs = Math.round(uploadStart - exportStart)
       const uploadMs = Math.round(uploadEnd - uploadStart)
-      showToast(`已上传 ${upload.id.slice(-6)}（导出 ${exportMs} ms · 传输 ${uploadMs} ms），等待下一条消息附带`, "success")
+      showToast(
+        `已上传 ${upload.id.slice(-6)}（${exported.width}×${exported.height}，导出 ${exportMs} ms · 传输 ${uploadMs} ms），等待下一条消息附带`,
+        "success",
+      )
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error), "error")
     } finally {
@@ -435,6 +456,18 @@ export default function App() {
             enterKeyHint="done"
           />
           <div className="upload-area">
+            <label className="scale-control" title="默认按原始像素导出；2×/3× 提升清晰度但导出更慢（长边上限 1800）">
+              <span>输出</span>
+              <select
+                value={exportScale}
+                disabled={uploadStage !== "idle"}
+                onChange={(event) => handleExportScale(Number(event.target.value) as 1 | 2 | 3)}
+              >
+                <option value={1}>1× 默认</option>
+                <option value={2}>2×</option>
+                <option value={3}>3×</option>
+              </select>
+            </label>
             <span className="selection-info">
               {hasSelection && selection ? `选区 ${Math.round(selection.w)} × ${Math.round(selection.h)}` : "尚未框选"}
             </span>

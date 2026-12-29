@@ -270,13 +270,16 @@ export class WhiteboardEngine {
     this.requestRender()
   }
 
-  async exportSelection(): Promise<{ blob: Blob; width: number; height: number; selection: Rect }> {
+  async exportSelection(upscale = 1): Promise<{ blob: Blob; width: number; height: number; selection: Rect }> {
     const selection = this.selection
     if (!selection || selection.w < 4 || selection.h < 4) {
       throw new Error("请先在画布上框选要上传的区域")
     }
     const natural = Math.max(selection.w, selection.h)
-    const scale = Math.min(EXPORT_MAX_SCALE, EXPORT_MAX_SIDE / natural)
+    // Default is 1x (original pixels, no extra upsampling). Larger selections are
+    // still downscaled to EXPORT_MAX_SIDE; explicit 2x/3x only upscales up to the cap.
+    const requested = clamp(upscale, 1, EXPORT_MAX_SCALE)
+    const scale = Math.min(requested, EXPORT_MAX_SIDE / natural)
     const width = Math.max(1, Math.round(selection.w * scale))
     const height = Math.max(1, Math.round(selection.h * scale))
     const offscreen = document.createElement("canvas")
